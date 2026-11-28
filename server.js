@@ -28,8 +28,12 @@ const path = require('path');
 const PORT = process.env.PORT || 3000;
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
 const GROQ_LLM_MODEL = process.env.GROQ_LLM_MODEL || 'llama-3.1-8b-instant';
-const PIPER_BIN = process.env.PIPER_BIN || '';
-const PIPER_MODEL = process.env.PIPER_MODEL || '';
+const _piperLocal = path.join(__dirname, 'piper');
+// Piper dicari otomatis: env dulu, lalu ./piper di dalam repo (Glitch),
+// lalu /opt/piper (Render/Koyeb). Kalau tidak ada, server tetap jalan
+// dengan fallback speechSynthesis browser.
+const PIPER_BIN = process.env.PIPER_BIN || (fs.existsSync(path.join(_piperLocal, 'piper')) ? path.join(_piperLocal, 'piper') : '/opt/piper/piper');
+const PIPER_MODEL = process.env.PIPER_MODEL || (fs.existsSync(path.join(_piperLocal, 'id_ID-news_tts-medium.onnx')) ? path.join(_piperLocal, 'id_ID-news_tts-medium.onnx') : '/opt/piper/id_ID-news_tts-medium.onnx');
 
 const SYSTEM_PROMPT = [
   'Kamu Kang Mus, asisten pribadi Chandra, asisten suara di dashboard avatar robot wireframe.',
