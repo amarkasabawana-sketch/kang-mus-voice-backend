@@ -120,8 +120,16 @@ function piperSpeak(text) {
       return resolve(null); // fallback: browser speechSynthesis id-ID
     }
     const out = path.join(os.tmpdir(), `kangmus-${Date.now()}.wav`);
-    const child = execFile(PIPER_BIN, ['--model', PIPER_MODEL, '--output_file', out], (err) => {
-      if (err) return resolve(null);
+    // Binary Piper butuh file .so pendamping + data espeak-ng yang ada di
+    // sebelah binary-nya (lihat build.sh: seluruh isi tarball disalin).
+    const piperDir = path.dirname(PIPER_BIN);
+    const espeakData = path.join(piperDir, 'espeak-ng-data');
+    const args = ['--model', PIPER_MODEL, '--output_file', out];
+    if (fs.existsSync(espeakData)) args.push('--espeak_data', espeakData);
+    const child = execFile(PIPER_BIN, args, {
+      env: { ...process.env, LD_LIBRARY_PATH: piperDir + (process.env.LD_LIBRARY_PATH ? ':' + process.env.LD_LIBRARY_PATH : '') },
+    }, (err, stdout, stderr) => {
+      if (err) { console.error('Piper gagal:', err.message, (stderr || '').slice(0, 500)); return resolve(null); }
       try { const wav = fs.readFileSync(out); fs.unlinkSync(out); resolve(wav); }
       catch (_) { resolve(null); }
     });
@@ -199,5 +207,5 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Kang Mus voice backend jalan di port ${PORT} — groq: ${Boolean(GROQ_API_KEY)}, piper: ${Boolean(PIPER_BIN && PIPER_MODEL)}`);
+  console.log(`Kang Mus voice backend jalan di port ${PORT} — groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN})`);
 });

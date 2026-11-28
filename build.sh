@@ -11,11 +11,15 @@ PIPER_DIR="${PIPER_DIR:-$PWD/piper}"
 npm install
 mkdir -p "$PIPER_DIR"
 cd "$PIPER_DIR"
-if [ ! -f piper ]; then
+if [ ! -f piper ] || [ ! -d espeak-ng-data ]; then
   curl -L -o piper.tar.gz https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz || true
   tar -xzf piper.tar.gz || true
-  find . -name piper -type f | head -1 | xargs -I{} cp {} ./piper || true
+  # JANGAN hanya menyalin binary-nya: Piper butuh seluruh isi tarball —
+  # file .so pendamping (libpiper_phonemize, libespeak-ng) + espeak-ng-data.
+  # Tanpa itu binary gagal jalan diam-diam dan server jatuh ke suara browser.
+  if [ -d piper ]; then cp -a piper/. . ; fi
   chmod +x ./piper || true
+  rm -f piper.tar.gz || true
 fi
 if [ ! -f id_ID-news_tts-medium.onnx ]; then
   curl -L -o id_ID-news_tts-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx || true
