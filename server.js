@@ -11,7 +11,7 @@
 //
 // Env yang wajib (di Render: Environment Variables, jangan pernah di-commit):
 //   GROQ_API_KEY=gsk_...
-//   GROQ_LLM_MODEL=llama-3.1-8b-instant   (opsional; alternatif llama-3.3-70b-versatile)
+//   GROQ_LLM_MODEL=openai/gpt-oss-20b   (opsional; llama-3.1-8b-instant sudah tidak tersedia untuk akun gratis sejak Nov 2026 — Groq mengembalikannya 404 model_not_found)
 //   PORT (diisi Render otomatis)
 // Piper: binary + model diunduh saat build (lihat render.yaml / build.sh).
 //   PIPER_BIN=/opt/piper/piper  PIPER_MODEL=/opt/piper/id_ID-news_tts-medium.onnx
@@ -29,7 +29,7 @@ const path = require('path');
 
 const PORT = process.env.PORT || 3000;
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
-const GROQ_LLM_MODEL = process.env.GROQ_LLM_MODEL || 'llama-3.1-8b-instant';
+const GROQ_LLM_MODEL = process.env.GROQ_LLM_MODEL || 'openai/gpt-oss-20b';
 const _piperLocal = path.join(__dirname, 'piper');
 // Piper dicari otomatis: env hanya dipakai kalau filenya benar-benar ada,
 // lalu ./piper di dalam repo (easyhost/Glitch), lalu /opt/piper (Render/Koyeb).
@@ -48,6 +48,8 @@ const SYSTEM_PROMPT = [
 ].join(' ');
 
 const app = express();
+// Dashboard di workers.dev memanggil /health dari origin lain — izinkan CORS.
+app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (req.method === 'OPTIONS') return res.sendStatus(204); next(); });
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
