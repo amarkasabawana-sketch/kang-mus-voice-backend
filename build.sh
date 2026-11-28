@@ -13,11 +13,18 @@ mkdir -p "$PIPER_DIR"
 cd "$PIPER_DIR"
 if [ ! -f piper ] || [ ! -d espeak-ng-data ]; then
   curl -L -o piper.tar.gz https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz || true
-  tar -xzf piper.tar.gz || true
+  # Ekstrak ke folder SEMENTARA di luar PIPER_DIR, lalu salin isinya.
+  # JANGAN ekstrak langsung di PIPER_DIR: folder hasil ekstrak bernama
+  # 'piper' dan 'cp -a piper/. .' menabrak binary 'piper' dengan error
+  # "cannot overwrite directory './piper' with non-directory" (deploy gagal).
+  EXTRACT_TMP="$(mktemp -d)"
+  tar -xzf piper.tar.gz -C "$EXTRACT_TMP" || true
   # JANGAN hanya menyalin binary-nya: Piper butuh seluruh isi tarball —
   # file .so pendamping (libpiper_phonemize, libespeak-ng) + espeak-ng-data.
   # Tanpa itu binary gagal jalan diam-diam dan server jatuh ke suara browser.
-  if [ -d piper ]; then cp -a piper/. . ; fi
+  rm -rf ./piper
+  if [ -d "$EXTRACT_TMP/piper" ]; then cp -a "$EXTRACT_TMP/piper/." . ; fi
+  rm -rf "$EXTRACT_TMP" || true
   chmod +x ./piper || true
   rm -f piper.tar.gz || true
 fi

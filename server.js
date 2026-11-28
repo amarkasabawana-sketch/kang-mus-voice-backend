@@ -1,8 +1,10 @@
 // Kang Mus voice backend — REAL, bukan demo.
 // Alur: browser kirim audio (WebM/Opus) lewat WebSocket /voice
 //   -> Groq Whisper Large v3 (language=id) -> teks
-//   -> Groq llama-3.1-8b-instant (system prompt persona Kang Mus, Bahasa Indonesia, streaming)
-//   -> Piper id_ID-news_tts-medium (server-side) -> audio WAV -> browser
+//   -> Groq openai/gpt-oss-20b (system prompt persona Kang Mus, Bahasa Indonesia, streaming)
+//   -> suara: Edge TTS id-ID-ArdiNeural (laki-laki, natural, utama, via Python
+//      edge-tts) -> Google TTS id (fallback) -> Piper id_ID-news_tts-medium WAV
+//      (fallback) -> speechSynthesis browser (fallback terakhir) -> browser
 //   -> browser memutar audio dan menggerakkan mulut dari amplitudo audio ASLI.
 // Mode teks: browser kirim JSON {type:'text', text} lewat WebSocket yang sama
 //   dan menjalani pipeline yang persis sama, hanya tanpa langkah Whisper.
@@ -63,15 +65,18 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/voice' });
 
 async function groqTranscribe(audioBuffer, mime) {
-  const FormData = require('form-data');
+  // Pakai FormData + Blob bawaan Node: fetch bawaan (undici) TIDAK mengenali
+  // objek dari paket 'form-data' dan mengubahnya jadi teks "[object FormData]"
+  // (17 byte) sehingga Groq menolak dengan 400 multipart: NextPart: EOF —
+  // inilah kenapa suara selalu gagal sementara mode teks jalan.
   const form = new FormData();
-  form.append('file', audioBuffer, { filename: 'audio.webm', contentType: mime || 'audio/webm' });
+  form.append('file', new Blob([audioBuffer], { type: mime || 'audio/webm' }), 'audio.webm');
   form.append('model', 'whisper-large-v3');
   form.append('language', 'id');
   form.append('response_format', 'json');
   const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${GROQ_API_KEY}`, ...form.getHeaders() },
+    headers: { Authorization: `Bearer ${GROQ_API_KEY}` },
     body: form,
   });
   if (!r.ok) throw new Error(`Groq STT gagal: ${r.status} ${await r.text()}`);
@@ -139,8 +144,9 @@ function piperSpeak(text) {
 }
 
 /* Satu turn penuh dari teks pengguna: Groq chat (streaming token) -> reply
-   -> Piper WAV (atau flag browser bila Piper tidak ada). Dipakai turn suara
-   (setelah Whisper) dan turn teks — pipeline yang sama, tanpa duplikasi. */
+   -> suara: Google TTS Indonesia (natural, utama) -> Piper WAV (fallback)
+   -> flag browser (fallback terakhir). Dipakai turn suara (setelah Whisper)
+   dan turn teks — pipeline yang sama, tanpa duplikasi. */
 async function runTurn(ws, history, userText) {
   history.push({ role: 'user', content: userText });
   if (history.length > 20) history.splice(0, history.length - 20);
@@ -150,14 +156,102 @@ async function runTurn(ws, history, userText) {
   });
   history.push({ role: 'assistant', content: reply });
   ws.send(JSON.stringify({ type: 'reply', text: reply }));
-  const wav = await piperSpeak(reply);
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-  if (wav) {
-    ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+  // Rantai suara: Edge ArdiNeural (laki-laki, natural, utama) -> Google TTS id
+  // (perempuan, natural) -> Piper WAV (laki-laki, robotik) -> suara browser.
+  // Kalau satu gagal, lanjut ke berikutnya — dashboard tidak pernah diam.
+  let mp3 = await edgeArdiTTS(reply);
+  if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
+  if (mp3) {
+    ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
   } else {
-    ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+    const wav = await piperSpeak(reply);
+    if (wav) {
+      ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+    } else {
+      ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+    }
   }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+}
+
+// Microsoft Edge TTS id-ID-ArdiNeural — laki-laki, natural, tanpa key/kartu.
+// Dijalankan lewat library Python edge-tts (CLI), karena paket npm edge-tts
+// sudah ketinggalan (tidak mengirim token DRM Sec-MS-GEC -> HTTP 403).
+// Python + edge-tts dipasang di Dockerfile. Kalau gagal, runTurn jatuh ke
+// Google TTS, jadi dashboard tidak pernah diam.
+const EDGE_TTS_PY = process.env.EDGE_TTS_PYTHON || 'python3';
+// Hanya untuk pengujian lokal di VM (proxy egress + MITM): di easyhost
+// variabel ini TIDAK di-set, jadi edge-tts konek langsung tanpa proxy.
+const EDGE_TTS_PROXY = process.env.EDGE_TTS_PROXY || '';
+async function edgeArdiTTS(text) {
+  // Satu call untuk seluruh jawaban — edge-tts memotong teks panjang sendiri
+  // secara internal, jadi tidak perlu chunking manual. Teks ditulis ke file
+  // .txt sementara: --file adalah INPUT teks, outputnya --write-media.
+  // (Jangan tertukar — --file BUKAN output.) Teruji: kalimat pendek 4,15 dtk
+  // audio dalam 2,8 dtk; teks ~270 karakter 18,19 dtk audio dalam 17,7 dtk.
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const txt = path.join(os.tmpdir(), `kangmus-edge-${stamp}.txt`);
+  const out = path.join(os.tmpdir(), `kangmus-edge-${stamp}.mp3`);
+  try {
+    fs.writeFileSync(txt, text, 'utf8');
+    const args = ['-m', 'edge_tts', '--voice', 'id-ID-ArdiNeural', '--file', txt, '--write-media', out];
+    if (EDGE_TTS_PROXY) args.push('--proxy', EDGE_TTS_PROXY);
+    await new Promise((res, rej) => {
+      execFile(EDGE_TTS_PY, args, { timeout: 90000 }, (err, stdout, stderr) => {
+        if (err) return rej(new Error((err.message || '') + ' ' + (stderr || '').slice(0, 300)));
+        res();
+      });
+    });
+    const buf = fs.readFileSync(out);
+    if (buf.length < 1000) throw new Error('Edge TTS mengembalikan audio kosong');
+    return buf;
+  } catch (e) {
+    console.error('Edge TTS gagal:', e.message);
+    return null;
+  } finally {
+    try { fs.unlinkSync(txt); } catch (_) {}
+    try { fs.unlinkSync(out); } catch (_) {}
+  }
+}
+
+// Google Translate TTS Bahasa Indonesia — suara natural, tanpa key/kartu.
+// Endpoint tidak resmi (bisa di-rate-limit sewaktu-waktu): kalau gagal,
+// runTurn jatuh ke Piper lalu ke suara browser, jadi tidak pernah diam.
+// Teks panjang WAJIB dipotong ~180 karakter per request, lalu MP3 digabung.
+function splitIdText(text) {
+  const sentences = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [text];
+  const chunks = [];
+  let cur = '';
+  const pushWords = (piece) => {
+    for (const w of piece.split(/\s+/)) {
+      if (!w) continue;
+      if ((cur + ' ' + w).trim().length <= 180) cur = (cur + ' ' + w).trim();
+      else { if (cur) chunks.push(cur); cur = w; }
+    }
+  };
+  for (const s of sentences) {
+    const piece = s.trim();
+    if (!piece) continue;
+    if ((cur + ' ' + piece).trim().length <= 180) { cur = (cur + ' ' + piece).trim(); continue; }
+    if (cur) { chunks.push(cur); cur = ''; }
+    if (piece.length <= 180) cur = piece; else pushWords(piece);
+  }
+  if (cur) chunks.push(cur);
+  return chunks.length ? chunks : [text.slice(0, 180)];
+}
+
+async function googleIdTTS(text) {
+  const parts = [];
+  for (const chunk of splitIdText(text)) {
+    const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=id&q=' + encodeURIComponent(chunk);
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' } });
+    if (!r.ok) throw new Error('Google TTS gagal: ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 1000) throw new Error('Google TTS mengembalikan audio kosong');
+    parts.push(buf);
+  }
+  return Buffer.concat(parts);
 }
 
 wss.on('connection', (ws) => {
