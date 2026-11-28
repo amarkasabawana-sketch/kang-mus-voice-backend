@@ -4,6 +4,8 @@
 //   -> Groq llama-3.1-8b-instant (system prompt persona Kang Mus, Bahasa Indonesia, streaming)
 //   -> Piper id_ID-news_tts-medium (server-side) -> audio WAV -> browser
 //   -> browser memutar audio dan menggerakkan mulut dari amplitudo audio ASLI.
+// Mode teks: browser kirim JSON {type:'text', text} lewat WebSocket yang sama
+//   dan menjalani pipeline yang persis sama, hanya tanpa langkah Whisper.
 // Kalau GROQ_API_KEY tidak ada atau Groq gagal, server mengirim {type:'error'}
 // dan TIDAK menjawab sendiri. Dashboard wajib menampilkan error itu, bukan demo.
 //
@@ -126,6 +128,28 @@ function piperSpeak(text) {
   });
 }
 
+/* Satu turn penuh dari teks pengguna: Groq chat (streaming token) -> reply
+   -> Piper WAV (atau flag browser bila Piper tidak ada). Dipakai turn suara
+   (setelah Whisper) dan turn teks — pipeline yang sama, tanpa duplikasi. */
+async function runTurn(ws, history, userText) {
+  history.push({ role: 'user', content: userText });
+  if (history.length > 20) history.splice(0, history.length - 20);
+  ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+  const reply = await groqChat(history, (tok) => {
+    ws.send(JSON.stringify({ type: 'token', text: tok }));
+  });
+  history.push({ role: 'assistant', content: reply });
+  ws.send(JSON.stringify({ type: 'reply', text: reply }));
+  const wav = await piperSpeak(reply);
+  ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
+  if (wav) {
+    ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+  } else {
+    ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+  }
+  ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+}
+
 wss.on('connection', (ws) => {
   const history = []; // [{role, content}] max 10 turn terakhir
   ws.send(JSON.stringify({ type: 'ready', model: GROQ_LLM_MODEL }));
@@ -135,7 +159,20 @@ wss.on('connection', (ws) => {
     if (typeof raw === 'string' || (Buffer.isBuffer(raw) && raw[0] === 0x7b)) {
       try {
         const msg = JSON.parse(raw.toString());
-        if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
+        if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
+        if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
+          if (!GROQ_API_KEY) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
+            return;
+          }
+          try {
+            ws.send(JSON.stringify({ type: 'state', state: 'THINKING' }));
+            await runTurn(ws, history, msg.text.trim());
+          } catch (e) {
+            ws.send(JSON.stringify({ type: 'error', message: String(e.message || e) }));
+            ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+          }
+        }
       } catch (_) {}
       return;
     }
@@ -151,23 +188,7 @@ wss.on('connection', (ws) => {
         return;
       }
       ws.send(JSON.stringify({ type: 'transcript', text }));
-      history.push({ role: 'user', content: text });
-      if (history.length > 20) history.splice(0, history.length - 20);
-      let reply = '';
-      ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
-      reply = await groqChat(history, (tok) => {
-        ws.send(JSON.stringify({ type: 'token', text: tok }));
-      });
-      history.push({ role: 'assistant', content: reply });
-      ws.send(JSON.stringify({ type: 'reply', text: reply }));
-      const wav = await piperSpeak(reply);
-      ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-      if (wav) {
-        ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
-      } else {
-        ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
-      }
-      ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+      await runTurn(ws, history, text);
     } catch (e) {
       ws.send(JSON.stringify({ type: 'error', message: String(e.message || e) }));
       ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
