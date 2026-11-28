@@ -1,0 +1,16 @@
+# Render Free — Web Service Node.js
+# Cara pakai: repo ini di-push ke GitHub, lalu di Render: New > Web Service >
+# Build from GitHub repo > pilih repo ini. Isi Environment Variable:
+#   GROQ_API_KEY = gsk_... (dari console.groq.com, JANGAN di-commit)
+#   GROQ_LLM_MODEL = llama-3.1-8b-instant
+# Free: 750 jam/bulan, 512 MB RAM, tidur setelah 15 menit idle, bangun ~1 menit.
+services:
+  - type: web
+    name: kang-mus-voice-backend
+    env: node
+    plan: free
+    buildCommand: ./build.sh
+    startCommand: node server.js
+    envVars:
+      - key: GROQ_LLM_MODEL
+        value: llama-3.1-8b-instant
