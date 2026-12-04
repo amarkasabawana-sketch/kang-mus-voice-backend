@@ -50,6 +50,9 @@ const SYSTEM_PROMPT = [
   'Konteks tentang Chandra: dia membuat game browser "Mie Ayam Chandra" (jualan mie ayam malam hari di Jember, ada hantu Kuntilanak, Pocong, Genderuwo, Sundel Bolong, Tuyul); dia punya dashboard avatar AI; dia memakai kacamata Bluetooth supaya bisa ngobrol denganmu sambil beraktivitas. Dia suka jawaban singkat yang langsung bisa dipakai, tidak suka diberi langkah-langkah panjang, dan semua yang dibuat harus gratis tanpa kartu.',
   'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
+  'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, rating, nomor telepon, tempat terdekat, "cari X di Y"), WAJIB gunakan alat maps_place dengan nama tempat + kota/daerahnya, lalu laporkan detailnya: nama, alamat, rating, jam buka, telepon, dan tautan Google Maps-nya. Kalau tidak ditemukan, katakan terus terang — jangan mengarang alamat atau jam buka.',
+  'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
+  'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute.',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
 
@@ -64,6 +67,8 @@ app.get('/health', (req, res) => {
     piperConfigured: Boolean(PIPER_BIN && PIPER_MODEL && fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)),
     model: GROQ_LLM_MODEL,
     search: true,
+    maps: true,
+    mapsGoogle: Boolean(process.env.SERPER_API_KEY),
   });
 });
 
@@ -156,7 +161,7 @@ async function groqChat(history, onToken) {
 // Akun medsos (Instagram/Facebook/TikTok) memblokir akses otomatis dan butuh
 // login, jadi profil/komentar seseorang umumnya TIDAK bisa diambil dari sini —
 // yang bisa ditemukan hanyalah info publik yang terindeks mesin pencari.
-const WEB_SEARCH_TOOLS = [{
+const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'web_search',
@@ -165,6 +170,34 @@ const WEB_SEARCH_TOOLS = [{
       type: 'object',
       properties: { query: { type: 'string', description: 'Kata kunci pencarian, Bahasa Indonesia atau Inggris.' } },
       required: ['query'],
+    },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'maps_place',
+    description: 'Cari tempat di peta (Google Maps): nama, alamat lengkap, rating, jumlah ulasan, jam buka, nomor telepon, website, dan koordinat. Pakai ini untuk semua pertanyaan tentang tempat: di mana, alamatnya, jam buka, rating, telepon, atau tempat terdekat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Nama tempat yang dicari, contoh: "Pasar Tanjung" atau "Pantai Papuma".' },
+        location: { type: 'string', description: 'Kota/daerah tempat itu, contoh: "Jember, Jawa Timur". Kosongkan kalau tidak disebutkan.' },
+      },
+      required: ['query'],
+    },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'maps_route',
+    description: 'Petunjuk arah berkendara antara dua tempat: jarak, perkiraan waktu tempuh, dan langkah belokan demi belokan (belok kiri/kanan, nama jalan, jarak tiap ruas). Pakai ini untuk pertanyaan "bagaimana cara ke", "berapa jauh" atau "berapa lama" dari satu tempat ke tempat lain.',
+    parameters: {
+      type: 'object',
+      properties: {
+        from: { type: 'string', description: 'Tempat berangkat: nama tempat (contoh: "Alun-Alun Jember"), atau koordinat GPS "lat, lon" kalau pengguna bertanya dari lokasinya saat ini.' },
+        to: { type: 'string', description: 'Tempat tujuan, contoh: "Pantai Papuma".' },
+      },
+      required: ['from', 'to'],
     },
   },
 }];
@@ -254,6 +287,183 @@ async function webSearch(query) {
   return 'Tidak menemukan hasil pencarian untuk "' + q + '".';
 }
 
+// --- Peta & tempat untuk Nadia (Google Maps) ---
+// API resmi Google Maps butuh kartu (Google Cloud billing), jadi Nadia pakai
+// dua sumber gratis tanpa kartu:
+//  - Serper Places (data Google Maps asli: nama, alamat, rating, jam buka,
+//    telepon, website; kunci gratis di env SERPER_API_KEY, 2.500 pencarian
+//    sekali daftar, tanpa kartu). Kalau kunci tidak ada, dilewati.
+//  - OpenStreetMap Nominatim (tanpa key; alamat + koordinat + jam buka kalau ada).
+// Rute/jarak pakai OSRM (gratis, tanpa key): jarak jalan + waktu tempuh kendaraan.
+async function geocodePlace(text) {
+  const q = (text || '').trim().slice(0, 200);
+  if (!q) return null;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000);
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&q=' + encodeURIComponent(q), {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Nadia/1.0 (kontak: amarkasabawana@gmail.com)' },
+    });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j.length) return null;
+    const p = j[0];
+    return { name: (p.display_name || q).split(',')[0], address: p.display_name || '', lat: parseFloat(p.lat), lon: parseFloat(p.lon) };
+  } catch (e) { console.error('Geocode gagal:', e.message); return null; }
+}
+
+async function mapsPlace(query, location) {
+  const q = [query, location].filter(Boolean).join(' ').trim().slice(0, 200);
+  if (!q) return 'Tidak ada nama tempat yang dicari.';
+  // 0) Serper Places — data Google Maps
+  if (process.env.SERPER_API_KEY) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 12000);
+      const r = await fetch('https://google.serper.dev/places', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'X-API-KEY': process.env.SERPER_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q, gl: 'id', hl: 'id' }),
+      });
+      clearTimeout(t);
+      if (r.ok) {
+        const j = await r.json();
+        const places = (j.places || []).slice(0, 3).map((p) => {
+          const bits = [`${p.title}`];
+          if (p.address) bits.push(`Alamat: ${p.address}`);
+          if (p.rating) bits.push(`Rating: ${p.rating}/5${p.ratingCount ? ` dari ${p.ratingCount} ulasan` : ''}`);
+          if (p.phoneNumber) bits.push(`Telepon: ${p.phoneNumber}`);
+          if (p.website) bits.push(`Website: ${p.website}`);
+          if (p.latitude && p.longitude) bits.push(`Lokasi: ${p.latitude}, ${p.longitude} — https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}`);
+          return '- ' + bits.join(' | ');
+        });
+        if (places.length) return `Tempat yang ditemukan di Google Maps untuk "${q}":\n` + places.join('\n');
+      } else {
+        console.error('Serper Places gagal:', r.status);
+      }
+    } catch (e) { console.error('Serper Places gagal:', e.message); }
+  }
+  // 1) Fallback: OpenStreetMap Nominatim
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000);
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=3&q=' + encodeURIComponent(q), {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Nadia/1.0 (kontak: amarkasabawana@gmail.com)' },
+    });
+    clearTimeout(t);
+    if (r.ok) {
+      const j = await r.json();
+      const hits = (j || []).map((p) => {
+        const name = (p.display_name || '').split(',')[0];
+        const extra = p.extratags || {};
+        const bits = [name, `Alamat: ${p.display_name || ''}`];
+        if (extra.opening_hours) bits.push(`Jam buka: ${extra.opening_hours}`);
+        if (extra.phone) bits.push(`Telepon: ${extra.phone}`);
+        if (extra.website) bits.push(`Website: ${extra.website}`);
+        bits.push(`Lokasi: ${p.lat}, ${p.lon} — https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`);
+        return '- ' + bits.join(' | ');
+      });
+      if (hits.length) return `Tempat yang ditemukan (OpenStreetMap) untuk "${q}":\n` + hits.join('\n');
+    }
+  } catch (e) { console.error('Nominatim gagal:', e.message); }
+  return `Tidak menemukan tempat "${q}".`;
+}
+
+// Satu langkah belokan dari OSRM diubah jadi kalimat petunjuk Bahasa Indonesia.
+function _osrmStep(step) {
+  const m = step.maneuver || {};
+  const road = step.name || '';
+  const ke = road ? ` ke ${road}` : '';
+  const dist = step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} km` : `${Math.round(step.distance)} meter`;
+  const type = m.type || '';
+  const mod = m.modifier || '';
+  if (type === 'depart') return road ? `Mulai dari ${road}, lurus ${dist}` : `Mulai, lurus ${dist}`;
+  if (type === 'arrive') return 'Sampai di tujuan';
+  if (type === 'roundabout') return `Di bundaran, ambil jalan keluar${ke}`;
+  if (type === 'turn') {
+    if (mod === 'left') return `Belok kiri${ke}, lurus ${dist}`;
+    if (mod === 'right') return `Belok kanan${ke}, lurus ${dist}`;
+    if (mod === 'slight left') return `Sedikit ke kiri${ke}, lurus ${dist}`;
+    if (mod === 'slight right') return `Sedikit ke kanan${ke}, lurus ${dist}`;
+    if (mod === 'sharp left') return `Belok tajam ke kiri${ke}, lurus ${dist}`;
+    if (mod === 'sharp right') return `Belok tajam ke kanan${ke}, lurus ${dist}`;
+    if (mod === 'uturn') return `Putar balik${ke}, lurus ${dist}`;
+    return `Belok${ke}, lurus ${dist}`;
+  }
+  if (type === 'continue') return road ? `Lurus terus di ${road}, ${dist}` : `Lurus terus, ${dist}`;
+  if (type === 'new name') return road ? `Lanjut ke ${road}, ${dist}` : `Lanjut lurus, ${dist}`;
+  if (type === 'merge' || type === 'fork' || type === 'on ramp' || type === 'off ramp') return `Ambil jalur${ke}, ${dist}`;
+  if (type === 'end of road') return `Di ujung jalan, belok${ke}, ${dist}`;
+  return road ? `Lanjut ke ${road}, ${dist}` : `Lanjut lurus, ${dist}`;
+}
+
+// Titik berangkat/tujuan bisa berupa nama tempat ATAU koordinat GPS "lat, lon"
+// (lokasi realtime pengguna dari HP-nya). Koordinat dipakai langsung untuk
+// rute, lalu dicari nama jalan/daerahnya lewat reverse-geocode supaya Nadia
+// bisa menyebut "dari lokasimu di Jl. ...".
+async function _placeOrCoords(text) {
+  const t = (text || '').trim();
+  const m = t.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) {
+    const lat = parseFloat(m[1]);
+    const lon = parseFloat(m[2]);
+    let name = 'lokasimu';
+    try {
+      const ctrl = new AbortController();
+      const tt = setTimeout(() => ctrl.abort(), 8000);
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`, {
+        signal: ctrl.signal,
+        headers: { 'User-Agent': 'Nadia/1.0 (kontak: amarkasabawana@gmail.com)' },
+      });
+      clearTimeout(tt);
+      if (r.ok) {
+        const j = await r.json();
+        if (j.display_name) name = j.display_name.split(',').slice(0, 2).join(', ');
+      }
+    } catch (e) { console.error('Reverse geocode gagal:', e.message); }
+    return { name, address: '', lat, lon };
+  }
+  return geocodePlace(t);
+}
+
+async function mapsRoute(from, to) {
+  const a = await _placeOrCoords(from);
+  const b = await _placeOrCoords(to);
+  if (!a || !b) return `Tidak bisa menghitung rute: ${!a ? `tempat berangkat "${from}" tidak ditemukan` : ''}${!a && !b ? ' dan ' : ''}${!b ? `tempat tujuan "${to}" tidak ditemukan` : ''}.`;
+  // OSRM — jarak jalan + waktu tempuh kendaraan + petunjuk arah belokan
+  // demi belokan (gratis, tanpa key)
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000);
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false&steps=true`, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (r.ok) {
+      const j = await r.json();
+      const route = j.routes?.[0];
+      if (route) {
+        const km = (route.distance / 1000).toFixed(1);
+        const mins = Math.round(route.duration / 60);
+        const steps = (route.legs?.[0]?.steps || []).map(_osrmStep).filter(Boolean);
+        const shown = steps.slice(0, 15);
+        let out = `Dari ${a.name} ke ${b.name}: jarak sekitar ${km} km, waktu tempuh sekitar ${mins} menit naik kendaraan (lewat jalan). Petunjuk arah:\n` + shown.map((s, i) => `${i + 1}. ${s}`).join('\n');
+        if (steps.length > 15) out += `\n…dan ${steps.length - 15} belokan lagi sampai tujuan.`;
+        return out;
+      }
+    }
+  } catch (e) { console.error('OSRM gagal:', e.message); }
+  // Fallback: jarak garis lurus (jujur dilabeli)
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLon = ((b.lon - a.lon) * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  const km = (2 * R * Math.asin(Math.sqrt(h))).toFixed(1);
+  return `Dari ${a.name} ke ${b.name}: jarak garis lurus sekitar ${km} km (rute jalan tidak bisa dihitung saat ini).`;
+}
+
 // Satu turn chat dengan kemungkinan pencarian web: ronde non-streaming dulu
 // untuk melihat apakah model memanggil web_search; kalau ya, jalankan
 // pencarian, masukkan hasilnya, lalu jawaban akhir tetap streaming seperti biasa.
@@ -263,7 +473,7 @@ async function groqChatMaybeSearch(history, onToken) {
       model: GROQ_LLM_MODEL,
       stream: false,
       messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
-      tools: WEB_SEARCH_TOOLS,
+      tools: NADIA_TOOLS,
       tool_choice: 'auto',
     });
     if (!r.ok) throw new Error(`Groq LLM gagal: ${r.status} ${await r.text()}`);
@@ -276,7 +486,10 @@ async function groqChatMaybeSearch(history, onToken) {
       let result = 'Pencarian gagal.';
       try {
         const args = JSON.parse(call.function?.arguments || '{}');
-        result = await webSearch(String(args.query || ''));
+        const toolName = call.function?.name || '';
+        if (toolName === 'maps_place') result = await mapsPlace(String(args.query || ''), String(args.location || ''));
+        else if (toolName === 'maps_route') result = await mapsRoute(String(args.from || ''), String(args.to || ''));
+        else result = await webSearch(String(args.query || ''));
       } catch (e) { result = 'Pencarian gagal: ' + (e.message || e); }
       history.push({ role: 'tool', tool_call_id: call.id, content: result });
     }
@@ -433,6 +646,14 @@ wss.on('connection', (ws) => {
       try {
         const msg = JSON.parse(raw.toString());
         if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
+        // Lokasi GPS realtime dari HP pengguna (dikirim aplikasi tiap posisi
+        // berubah, saat tombol Lokasi aktif). Disimpan per koneksi, dipakai
+        // untuk turn suara: transkrip Whisper tidak membawa lokasi, jadi
+        // tag lokasi ditempel di sini sebelum runTurn.
+        if (msg.type === 'location' && typeof msg.lat === 'number' && typeof msg.lon === 'number') {
+          ws._loc = { lat: msg.lat, lon: msg.lon };
+          return;
+        }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           if (!GROQ_API_KEY) {
             ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
@@ -461,7 +682,10 @@ wss.on('connection', (ws) => {
         return;
       }
       ws.send(JSON.stringify({ type: 'transcript', text }));
-      await runTurn(ws, history, text);
+      // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
+      // supaya Nadia menjawab arah dari posisi pengguna saat ini.
+      const userText = ws._loc ? `${text} [lokasi saya: ${ws._loc.lat.toFixed(5)}, ${ws._loc.lon.toFixed(5)}]` : text;
+      await runTurn(ws, history, userText);
     } catch (e) {
       ws.send(JSON.stringify({ type: 'error', message: String(e.message || e) }));
       ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
