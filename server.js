@@ -90,15 +90,32 @@ async function groqTranscribe(audioBuffer, mime) {
   return (j.text || '').trim();
 }
 
+// Groq membatasi token per menit (gratis: 8.000). Kalau kena 429, tunggu
+// sebentar sesuai pesan Groq lalu coba sekali lagi — jangan langsung error ke pengguna.
+async function groqChatFetch(body) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (r.status !== 429 || attempt === 1) return r;
+    let waitMs = 3000;
+    try {
+      const errText = await r.text();
+      const m = errText.match(/try again in ([\d.]+)s/);
+      if (m) waitMs = Math.min(Math.ceil(parseFloat(m[1]) * 1000) + 500, 30000);
+    } catch (_) {}
+    console.error('Groq 429 — coba lagi dalam', waitMs, 'ms');
+    await new Promise((res) => setTimeout(res, waitMs));
+  }
+}
+
 async function groqChat(history, onToken) {
-  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: GROQ_LLM_MODEL,
-      stream: true,
-      messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
-    }),
+  const r = await groqChatFetch({
+    model: GROQ_LLM_MODEL,
+    stream: true,
+    messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
   });
   if (!r.ok) throw new Error(`Groq LLM gagal: ${r.status} ${await r.text()}`);
   const reader = r.body.getReader();
@@ -125,15 +142,20 @@ async function groqChat(history, onToken) {
   return full.trim();
 }
 
-// --- Pencarian web gratis (tanpa key/kartu) untuk Nadia ---
+// --- Pencarian web gratis untuk Nadia ---
 // Dipakai model lewat tool calling: kalau pengguna menanyakan info terbaru,
 // model memanggil web_search, server mencari, lalu model menjawab dari hasil.
-// 1) DuckDuckGo HTML (gratis, tanpa key; kadang memblokir IP server — kalau
-//    gagal, lanjut ke sumber berikut); 2) Wikipedia API (andal, tanpa key);
+// Sumber (berurutan, yang pertama berhasil dipakai):
+// 0) Tavily Search API — PALING ANDAL, gratis 1.000 kredit/bulan, isi ulang
+//    tiap bulan, tanpa kartu (kunci di env TAVILY_API_KEY, daftar di tavily.com).
+//    Kalau kunci tidak ada, dilewati.
+// 1) DuckDuckGo HTML (gratis, tanpa key; sering memblokir IP server);
+// 2) Wikipedia API (andal, tanpa key; hanya untuk topik terkenal);
 // 3) DuckDuckGo Instant Answer API (andal, tanpa key, untuk topik umum).
 // Batasan jujur: ini mencari halaman web umum (berita, cuaca, harga, fakta).
 // Akun medsos (Instagram/Facebook/TikTok) memblokir akses otomatis dan butuh
-// login, jadi profil/komentar seseorang umumnya TIDAK bisa diambil dari sini.
+// login, jadi profil/komentar seseorang umumnya TIDAK bisa diambil dari sini —
+// yang bisa ditemukan hanyalah info publik yang terindeks mesin pencari.
 const WEB_SEARCH_TOOLS = [{
   type: 'function',
   function: {
@@ -154,6 +176,28 @@ function _cleanSnippet(s) {
 async function webSearch(query) {
   const q = (query || '').trim().slice(0, 200);
   if (!q) return 'Tidak ada kata kunci pencarian.';
+  // 0) Tavily Search API (gratis 1.000 kredit/bulan, isi ulang tiap bulan,
+  //    tanpa kartu; kunci di env TAVILY_API_KEY)
+  if (process.env.TAVILY_API_KEY) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 12000);
+      const r = await fetch('https://api.tavily.com/search', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { Authorization: 'Bearer ' + process.env.TAVILY_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q, search_depth: 'basic', max_results: 5 }),
+      });
+      clearTimeout(t);
+      if (r.ok) {
+        const j = await r.json();
+        const hits = (j.results || []).map((x) => `- ${x.title}: ${_cleanSnippet(x.content)} (${x.url})`).filter((s) => s.length > 10);
+        if (hits.length) return 'Hasil pencarian web untuk "' + q + '":\n' + hits.join('\n');
+      } else {
+        console.error('Tavily gagal:', r.status);
+      }
+    } catch (e) { console.error('Tavily gagal:', e.message); }
+  }
   // 1) DuckDuckGo HTML
   try {
     const ctrl = new AbortController();
@@ -215,16 +259,12 @@ async function webSearch(query) {
 // pencarian, masukkan hasilnya, lalu jawaban akhir tetap streaming seperti biasa.
 async function groqChatMaybeSearch(history, onToken) {
   for (let round = 0; round < 2; round++) {
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: GROQ_LLM_MODEL,
-        stream: false,
-        messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
-        tools: WEB_SEARCH_TOOLS,
-        tool_choice: 'auto',
-      }),
+    const r = await groqChatFetch({
+      model: GROQ_LLM_MODEL,
+      stream: false,
+      messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
+      tools: WEB_SEARCH_TOOLS,
+      tool_choice: 'auto',
     });
     if (!r.ok) throw new Error(`Groq LLM gagal: ${r.status} ${await r.text()}`);
     const j = await r.json();
