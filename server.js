@@ -2,6 +2,8 @@
 // Alur: aplikasi HP kirim audio (WebM/Opus) lewat WebSocket /voice
 //   -> Groq Whisper Large v3 (language=id) -> teks
 //   -> Groq openai/gpt-oss-20b (system prompt persona Nadia, Bahasa Indonesia, streaming)
+//      + alat web_search: kalau pengguna menanyakan info terbaru, model memanggil
+//      pencarian web gratis (DuckDuckGo, fallback Wikipedia) dan menjawab dari hasilnya.
 //   -> suara: Edge TTS id-ID-GadisNeural (perempuan, Nadia, natural, utama, via Python
 //      edge-tts) -> Google TTS id (fallback) -> Piper id_ID-news_tts-medium WAV
 //      (fallback, tidak tersedia di serv00/FreeBSD) -> speechSynthesis browser (fallback terakhir) -> HP/kacamata
@@ -46,6 +48,7 @@ const SYSTEM_PROMPT = [
   'Selalu jawab dalam Bahasa Indonesia. Panggil dia Chandra.',
   'Kamu berbicara lewat suara: hindari markdown, tabel, dan daftar panjang; pakai kalimat lisan yang natural dan pendek.',
   'Konteks tentang Chandra: dia membuat game browser "Mie Ayam Chandra" (jualan mie ayam malam hari di Jember, ada hantu Kuntilanak, Pocong, Genderuwo, Sundel Bolong, Tuyul); dia punya dashboard avatar AI; dia memakai kacamata Bluetooth supaya bisa ngobrol denganmu sambil beraktivitas. Dia suka jawaban singkat yang langsung bisa dipakai, tidak suka diberi langkah-langkah panjang, dan semua yang dibuat harus gratis tanpa kartu.',
+  'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
 
@@ -59,6 +62,7 @@ app.get('/health', (req, res) => {
     groqConfigured: Boolean(GROQ_API_KEY),
     piperConfigured: Boolean(PIPER_BIN && PIPER_MODEL && fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)),
     model: GROQ_LLM_MODEL,
+    search: true,
   });
 });
 
@@ -120,6 +124,127 @@ async function groqChat(history, onToken) {
   return full.trim();
 }
 
+// --- Pencarian web gratis (tanpa key/kartu) untuk Nadia ---
+// Dipakai model lewat tool calling: kalau pengguna menanyakan info terbaru,
+// model memanggil web_search, server mencari, lalu model menjawab dari hasil.
+// 1) DuckDuckGo HTML (gratis, tanpa key; kadang memblokir IP server — kalau
+//    gagal, lanjut ke sumber berikut); 2) Wikipedia API (andal, tanpa key);
+// 3) DuckDuckGo Instant Answer API (andal, tanpa key, untuk topik umum).
+// Batasan jujur: ini mencari halaman web umum (berita, cuaca, harga, fakta).
+// Akun medsos (Instagram/Facebook/TikTok) memblokir akses otomatis dan butuh
+// login, jadi profil/komentar seseorang umumnya TIDAK bisa diambil dari sini.
+const WEB_SEARCH_TOOLS = [{
+  type: 'function',
+  function: {
+    name: 'web_search',
+    description: 'Cari informasi terbaru di internet (berita, cuaca, harga, skor pertandingan, fakta terkini). Pakai ini kalau pengguna menanyakan sesuatu yang butuh data terbaru atau yang mungkin tidak ada dalam pengetahuanmu.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Kata kunci pencarian, Bahasa Indonesia atau Inggris.' } },
+      required: ['query'],
+    },
+  },
+}];
+
+function _cleanSnippet(s) {
+  return String(s || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function webSearch(query) {
+  const q = (query || '').trim().slice(0, 200);
+  if (!q) return 'Tidak ada kata kunci pencarian.';
+  // 1) DuckDuckGo HTML
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 12000);
+    const r = await fetch('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+    });
+    clearTimeout(t);
+    if (r.ok) {
+      const html = await r.text();
+      const out = [];
+      const re = /class="result__a"[^>]*>([^<]+)<\/a>[\s\S]{0,900}?class="result__snippet"[^>]*>([\s\S]{0,500}?)<\/a>/g;
+      let m;
+      while ((m = re.exec(html)) && out.length < 5) {
+        const title = _cleanSnippet(m[1]);
+        const snip = _cleanSnippet(m[2]);
+        if (title && snip) out.push(`- ${title}: ${snip}`);
+      }
+      if (out.length) return 'Hasil pencarian web untuk "' + q + '":\n' + out.join('\n');
+    }
+  } catch (e) { console.error('DuckDuckGo gagal:', e.message); }
+  // 2) Fallback: Wikipedia Bahasa Indonesia
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch('https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(q) + '&srlimit=5&format=json', {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Nadia/1.0' },
+    });
+    clearTimeout(t);
+    if (r.ok) {
+      const j = await r.json();
+      const hits = (j.query?.search || []).map((h) => `- ${h.title}: ${_cleanSnippet(h.snippet)}`).filter((s) => s.length > 5);
+      if (hits.length) return 'Hasil Wikipedia untuk "' + q + '":\n' + hits.join('\n');
+    }
+  } catch (e) { console.error('Wikipedia gagal:', e.message); }
+  // 3) Fallback: DuckDuckGo Instant Answer API (tanpa key)
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch('https://api.duckduckgo.com/?q=' + encodeURIComponent(q) + '&format=json&no_html=1&skip_disambig=1', { signal: ctrl.signal });
+    clearTimeout(t);
+    if (r.ok) {
+      const j = await r.json();
+      const lines = [];
+      if (j.Abstract) lines.push(`- ${j.Heading || q}: ${_cleanSnippet(j.Abstract)}`);
+      for (const rt of (j.RelatedTopics || []).slice(0, 4)) {
+        if (rt.Text) lines.push(`- ${_cleanSnippet(rt.Text)}`);
+      }
+      if (lines.length) return 'Hasil pencarian untuk "' + q + '":\n' + lines.join('\n');
+    }
+  } catch (e) { console.error('DDG Instant gagal:', e.message); }
+  return 'Tidak menemukan hasil pencarian untuk "' + q + '".';
+}
+
+// Satu turn chat dengan kemungkinan pencarian web: ronde non-streaming dulu
+// untuk melihat apakah model memanggil web_search; kalau ya, jalankan
+// pencarian, masukkan hasilnya, lalu jawaban akhir tetap streaming seperti biasa.
+async function groqChatMaybeSearch(history, onToken) {
+  for (let round = 0; round < 2; round++) {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: GROQ_LLM_MODEL,
+        stream: false,
+        messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
+        tools: WEB_SEARCH_TOOLS,
+        tool_choice: 'auto',
+      }),
+    });
+    if (!r.ok) throw new Error(`Groq LLM gagal: ${r.status} ${await r.text()}`);
+    const j = await r.json();
+    const msg = j.choices?.[0]?.message || {};
+    const calls = msg.tool_calls || [];
+    if (!calls.length) return groqChat(history, onToken);
+    history.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
+    for (const call of calls) {
+      let result = 'Pencarian gagal.';
+      try {
+        const args = JSON.parse(call.function?.arguments || '{}');
+        result = await webSearch(String(args.query || ''));
+      } catch (e) { result = 'Pencarian gagal: ' + (e.message || e); }
+      history.push({ role: 'tool', tool_call_id: call.id, content: result });
+    }
+    if (history.length > 20) history.splice(0, history.length - 20);
+    if (round === 1) return groqChat(history, onToken);
+  }
+  return groqChat(history, onToken);
+}
+
 function piperSpeak(text) {
   return new Promise((resolve) => {
     if (!PIPER_BIN || !PIPER_MODEL || !fs.existsSync(PIPER_BIN) || !fs.existsSync(PIPER_MODEL)) {
@@ -152,7 +277,7 @@ async function runTurn(ws, history, userText) {
   history.push({ role: 'user', content: userText });
   if (history.length > 20) history.splice(0, history.length - 20);
   ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
-  const reply = await groqChat(history, (tok) => {
+  const reply = await groqChatMaybeSearch(history, (tok) => {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
   });
   history.push({ role: 'assistant', content: reply });
