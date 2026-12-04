@@ -303,6 +303,8 @@ async function runTurn(ws, history, userText) {
 }
 
 // Microsoft Edge TTS id-ID-GadisNeural — Nadia, perempuan, natural, tanpa key/kartu.
+// Kecepatan +20% (pilihan Chandra 2026-12-04: "yang ini" untuk sampel cepat 20%) —
+// suara lebih cepat dan audionya lebih pendek sehingga jeda sebelum bicara lebih singkat.
 // Dijalankan lewat library Python edge-tts (CLI), karena paket npm edge-tts
 // sudah ketinggalan (tidak mengirim token DRM Sec-MS-GEC -> HTTP 403).
 // Python + edge-tts dipasang lewat pip di serv00. Kalau gagal, runTurn jatuh ke
@@ -322,7 +324,7 @@ async function edgeNadiaTTS(text) {
   const out = path.join(os.tmpdir(), `nadia-edge-${stamp}.mp3`);
   try {
     fs.writeFileSync(txt, text, 'utf8');
-    const args = ['-m', 'edge_tts', '--voice', 'id-ID-GadisNeural', '--file', txt, '--write-media', out];
+    const args = ['-m', 'edge_tts', '--voice', 'id-ID-GadisNeural', '--rate', '+20%', '--file', txt, '--write-media', out];
     if (EDGE_TTS_PROXY) args.push('--proxy', EDGE_TTS_PROXY);
     await new Promise((res, rej) => {
       execFile(EDGE_TTS_PY, args, { timeout: 90000 }, (err, stdout, stderr) => {
