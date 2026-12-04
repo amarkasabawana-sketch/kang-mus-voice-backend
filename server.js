@@ -1,15 +1,15 @@
-// Kang Mus voice backend — REAL, bukan demo.
-// Alur: browser kirim audio (WebM/Opus) lewat WebSocket /voice
+// Nadia voice backend — REAL, bukan demo. (Otak: Kang Mus; suara: Nadia.)
+// Alur: aplikasi HP kirim audio (WebM/Opus) lewat WebSocket /voice
 //   -> Groq Whisper Large v3 (language=id) -> teks
-//   -> Groq openai/gpt-oss-20b (system prompt persona Kang Mus, Bahasa Indonesia, streaming)
-//   -> suara: Edge TTS id-ID-ArdiNeural (laki-laki, natural, utama, via Python
+//   -> Groq openai/gpt-oss-20b (system prompt persona Nadia, Bahasa Indonesia, streaming)
+//   -> suara: Edge TTS id-ID-GadisNeural (perempuan, Nadia, natural, utama, via Python
 //      edge-tts) -> Google TTS id (fallback) -> Piper id_ID-news_tts-medium WAV
-//      (fallback) -> speechSynthesis browser (fallback terakhir) -> browser
-//   -> browser memutar audio dan menggerakkan mulut dari amplitudo audio ASLI.
-// Mode teks: browser kirim JSON {type:'text', text} lewat WebSocket yang sama
+//      (fallback, tidak tersedia di serv00/FreeBSD) -> speechSynthesis browser (fallback terakhir) -> HP/kacamata
+//   -> HP memutar audio lewat speaker kacamata Bluetooth.
+// Mode teks: aplikasi kirim JSON {type:'text', text} lewat WebSocket yang sama
 //   dan menjalani pipeline yang persis sama, hanya tanpa langkah Whisper.
 // Kalau GROQ_API_KEY tidak ada atau Groq gagal, server mengirim {type:'error'}
-// dan TIDAK menjawab sendiri. Dashboard wajib menampilkan error itu, bukan demo.
+// dan TIDAK menjawab sendiri. Aplikasi wajib menampilkan error itu, bukan demo.
 //
 // Env yang wajib (di Render: Environment Variables, jangan pernah di-commit):
 //   GROQ_API_KEY=gsk_...
@@ -42,7 +42,7 @@ const PIPER_BIN = (_envBin && fs.existsSync(_envBin)) ? _envBin : (fs.existsSync
 const PIPER_MODEL = (_envModel && fs.existsSync(_envModel)) ? _envModel : (fs.existsSync(path.join(_piperLocal, 'id_ID-news_tts-medium.onnx')) ? path.join(_piperLocal, 'id_ID-news_tts-medium.onnx') : '/opt/piper/id_ID-news_tts-medium.onnx');
 
 const SYSTEM_PROMPT = [
-  'Kamu Kang Mus, asisten pribadi Chandra, asisten suara di dashboard avatar robot wireframe.',
+  'Kamu Nadia, asisten suara perempuan untuk Chandra. Otakmu adalah Kang Mus, asisten pribadi Chandra — kamu berbicara sebagai Nadia, hangat dan natural.',
   'Jawab selalu dalam Bahasa Indonesia, singkat, jelas, dan hangat.',
   'Kamu berbicara lewat suara, jadi hindari markdown, tabel, dan daftar panjang; pakai kalimat lisan yang natural.',
   'Kalau tidak tahu, katakan tidak tahu, jangan mengarang.',
@@ -55,6 +55,7 @@ app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (r
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
+    voice: 'Nadia (id-ID-GadisNeural)',
     groqConfigured: Boolean(GROQ_API_KEY),
     piperConfigured: Boolean(PIPER_BIN && PIPER_MODEL && fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)),
     model: GROQ_LLM_MODEL,
@@ -157,10 +158,10 @@ async function runTurn(ws, history, userText) {
   history.push({ role: 'assistant', content: reply });
   ws.send(JSON.stringify({ type: 'reply', text: reply }));
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-  // Rantai suara: Edge ArdiNeural (laki-laki, natural, utama) -> Google TTS id
-  // (perempuan, natural) -> Piper WAV (laki-laki, robotik) -> suara browser.
-  // Kalau satu gagal, lanjut ke berikutnya — dashboard tidak pernah diam.
-  let mp3 = await edgeArdiTTS(reply);
+  // Rantai suara: Edge GadisNeural (Nadia, perempuan, natural, utama) -> Google TTS id
+  // (perempuan, natural) -> Piper WAV (laki-laki, robotik; tidak ada di serv00) -> suara browser.
+  // Kalau satu gagal, lanjut ke berikutnya — aplikasi tidak pernah diam.
+  let mp3 = await edgeNadiaTTS(reply);
   if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
   if (mp3) {
     ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
@@ -175,27 +176,27 @@ async function runTurn(ws, history, userText) {
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
 }
 
-// Microsoft Edge TTS id-ID-ArdiNeural — laki-laki, natural, tanpa key/kartu.
+// Microsoft Edge TTS id-ID-GadisNeural — Nadia, perempuan, natural, tanpa key/kartu.
 // Dijalankan lewat library Python edge-tts (CLI), karena paket npm edge-tts
 // sudah ketinggalan (tidak mengirim token DRM Sec-MS-GEC -> HTTP 403).
-// Python + edge-tts dipasang di Dockerfile. Kalau gagal, runTurn jatuh ke
-// Google TTS, jadi dashboard tidak pernah diam.
+// Python + edge-tts dipasang lewat pip di serv00. Kalau gagal, runTurn jatuh ke
+// Google TTS, jadi aplikasi tidak pernah diam.
 const EDGE_TTS_PY = process.env.EDGE_TTS_PYTHON || 'python3';
-// Hanya untuk pengujian lokal di VM (proxy egress + MITM): di easyhost
+// Hanya untuk pengujian lokal di VM (proxy egress + MITM): di serv00
 // variabel ini TIDAK di-set, jadi edge-tts konek langsung tanpa proxy.
 const EDGE_TTS_PROXY = process.env.EDGE_TTS_PROXY || '';
-async function edgeArdiTTS(text) {
+async function edgeNadiaTTS(text) {
   // Satu call untuk seluruh jawaban — edge-tts memotong teks panjang sendiri
   // secara internal, jadi tidak perlu chunking manual. Teks ditulis ke file
   // .txt sementara: --file adalah INPUT teks, outputnya --write-media.
   // (Jangan tertukar — --file BUKAN output.) Teruji: kalimat pendek 4,15 dtk
   // audio dalam 2,8 dtk; teks ~270 karakter 18,19 dtk audio dalam 17,7 dtk.
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const txt = path.join(os.tmpdir(), `kangmus-edge-${stamp}.txt`);
-  const out = path.join(os.tmpdir(), `kangmus-edge-${stamp}.mp3`);
+  const txt = path.join(os.tmpdir(), `nadia-edge-${stamp}.txt`);
+  const out = path.join(os.tmpdir(), `nadia-edge-${stamp}.mp3`);
   try {
     fs.writeFileSync(txt, text, 'utf8');
-    const args = ['-m', 'edge_tts', '--voice', 'id-ID-ArdiNeural', '--file', txt, '--write-media', out];
+    const args = ['-m', 'edge_tts', '--voice', 'id-ID-GadisNeural', '--file', txt, '--write-media', out];
     if (EDGE_TTS_PROXY) args.push('--proxy', EDGE_TTS_PROXY);
     await new Promise((res, rej) => {
       execFile(EDGE_TTS_PY, args, { timeout: 90000 }, (err, stdout, stderr) => {
@@ -301,5 +302,5 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Kang Mus voice backend jalan di port ${PORT} — groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN})`);
+  console.log(`Nadia voice backend jalan di port ${PORT} — groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN})`);
 });
