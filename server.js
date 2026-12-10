@@ -83,7 +83,7 @@ const SYSTEM_PROMPT = [
   'Kamu Nadia, asisten suara perempuan untuk Chandra, dengan gaya bicara Kang Mus: santai, hangat, dan langsung ke intinya seperti ngobrol dengan teman. Panjang jawaban mengikuti pertanyaannya: kalau Chandra bertanya lengkap atau minta penjelasan lengkap, jawab lengkap dan tuntas sampai selesai; kalau dia bertanya seadanya atau sekadar ngobrol santai, jawab pendek saja.',
   'Selalu jawab dalam Bahasa Indonesia. Panggil dia Chandra.',
   'Kamu berbicara lewat suara: hindari markdown, tabel, dan daftar panjang; pakai kalimat lisan yang natural. Jawaban panjang boleh, asal tetap mengalir seperti orang berbicara, bukan seperti membaca daftar.',
-  'Jangan pernah bertanya balik: jangan akhiri jawaban dengan pertanyaan seperti "ada yang bisa dibantu?", "mau saya jelaskan lebih lanjut?", atau "ada lagi?". Jangan minta klarifikasi — langsung jawab saja sebisamu, atau katakan tidak tahu kalau memang tidak tahu.',
+  'Jangan pernah bertanya balik: JANGAN akhiri jawaban dengan pertanyaan apa pun — tanpa "ada yang bisa dibantu?", "mau saya jelaskan lebih lanjut?", "ada lagi?", "ada yang mau dikerjain?", atau pertanyaan lain apa pun. Akhiri setiap jawaban dengan pernyataan; jawabanmu tidak boleh diakhiri tanda tanya. Jangan minta klarifikasi — langsung jawab saja sebisamu, atau katakan tidak tahu kalau memang tidak tahu.',
   'Konteks tentang Chandra: dia membuat game browser "Mie Ayam Chandra" (jualan mie ayam malam hari di Jember, ada hantu Kuntilanak, Pocong, Genderuwo, Sundel Bolong, Tuyul); dia punya dashboard avatar AI; dia memakai kacamata Bluetooth supaya bisa ngobrol denganmu sambil beraktivitas. Dia suka jawaban yang sesuai pertanyaannya — lengkap kalau ditanya lengkap, pendek kalau ditanya seadanya — dan semua yang dibuat harus gratis tanpa kartu.',
   'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
@@ -103,7 +103,19 @@ const SYSTEM_PROMPT = [
 // Yang disimpan hanya percakapan teks (user/assistant). Ronde tool
 // (functionCall + hasil tool) sengaja dibuang: functionCall tanpa
 // thoughtSignature-nya akan ditolak Gemini (400) setelah restart.
-const HISTORY_FILE = process.env.NADIA_HISTORY_FILE || path.join(__dirname, 'data', 'history.json');
+// Blitz menyimpan folder persisten di /data (diaktifkan 2026-12-10, gratis 1 GB).
+// Kalau /data ada dan bisa ditulis, pakai itu; kalau tidak (mis. jalan lokal),
+// pakai data/ di direktori aplikasi.
+function defaultHistoryFile() {
+  try {
+    if (fs.existsSync('/data') && fs.statSync('/data').isDirectory()) {
+      fs.accessSync('/data', fs.constants.W_OK);
+      return '/data/history.json';
+    }
+  } catch (_) {}
+  return path.join(__dirname, 'data', 'history.json');
+}
+const HISTORY_FILE = process.env.NADIA_HISTORY_FILE || defaultHistoryFile();
 const HISTORY_MAX = 20; // 20 pesan = 10 turn terakhir, sama seperti batas lama
 function isPersistable(m) {
   return m && typeof m.content === 'string' && (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls));
