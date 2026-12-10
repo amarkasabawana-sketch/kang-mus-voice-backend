@@ -93,6 +93,40 @@ const SYSTEM_PROMPT = [
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
 
+// --- Memori percakapan antar sesi (permintaan Chandra 2026-12-10) ---
+// Satu histori bersama untuk semua koneksi (hanya ada satu pengguna).
+// Disimpan ke file JSON di disk server (data/history.json — file runtime,
+// BUKAN di repo, jangan pernah di-commit) supaya Nadia ingat 10 turn
+// terakhir meski aplikasi diputus lalu tersambung lagi atau server
+// di-restart. Gagal baca/tulis file TIDAK PERNAH menggagalkan ngobrol:
+// kalau file tidak ada/rusak, histori mulai kosong.
+// Yang disimpan hanya percakapan teks (user/assistant). Ronde tool
+// (functionCall + hasil tool) sengaja dibuang: functionCall tanpa
+// thoughtSignature-nya akan ditolak Gemini (400) setelah restart.
+const HISTORY_FILE = process.env.NADIA_HISTORY_FILE || path.join(__dirname, 'data', 'history.json');
+const HISTORY_MAX = 20; // 20 pesan = 10 turn terakhir, sama seperti batas lama
+function isPersistable(m) {
+  return m && typeof m.content === 'string' && (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls));
+}
+function persistableHistory(history) {
+  return history.filter(isPersistable).slice(-HISTORY_MAX);
+}
+function loadHistory() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(isPersistable).slice(-HISTORY_MAX);
+  } catch (_) { return []; }
+}
+function saveHistory(history) {
+  try {
+    fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
+    fs.writeFileSync(HISTORY_FILE, JSON.stringify(persistableHistory(history)), 'utf8');
+  } catch (e) { console.error('Gagal menyimpan histori Nadia:', e.message); }
+}
+const sharedHistory = loadHistory();
+console.log(`Histori Nadia dimuat: ${sharedHistory.length} pesan tersimpan.`);
+
 const app = express();
 // Dashboard di workers.dev memanggil /health dari origin lain — izinkan CORS.
 app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (req.method === 'OPTIONS') return res.sendStatus(204); next(); });
@@ -895,6 +929,7 @@ async function runTurn(ws, history, userText) {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
   });
   history.push({ role: 'assistant', content: reply });
+  saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
   ws.send(JSON.stringify({ type: 'reply', text: reply }));
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
   // Rantai suara: Edge GadisNeural (Nadia, perempuan, natural, utama) -> Google TTS id
@@ -997,7 +1032,7 @@ async function googleIdTTS(text) {
 }
 
 wss.on('connection', (ws) => {
-  const history = []; // [{role, content}] max 10 turn terakhir
+  const history = sharedHistory; // histori bersama antar koneksi, dimuat dari disk saat startup; max 10 turn terakhir
   ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
 
   ws.on('message', async (raw) => {
