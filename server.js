@@ -54,7 +54,7 @@ const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-f
 // Suara Nadia: Gemini TTS (perempuan natural, pilihan Chandra 2026-12-10).
 // Voice bisa diganti lewat env GEMINI_TTS_VOICE tanpa ubah kode.
 // Model TTS utama + cadangan (model preview bisa dihentikan Google sewaktu-waktu).
-const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE || 'Sulafat';
+const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE || 'Kore';
 const GEMINI_TTS_MODELS = [process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts', 'gemini-3.1-flash-tts-preview'].filter((m, i, a) => m && a.indexOf(m) === i);
 // Config thinking PER KELUARGA MODEL (dokumen resmi Google, Generate Content API):
 //  - Gemini 2.5 ke bawah: thinkingBudget (token) — 0 = thinking dimatikan.
@@ -169,7 +169,7 @@ app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (r
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
-    voice: 'Nadia (id-ID-GadisNeural)',
+    voice: 'Nadia (Gemini TTS ' + GEMINI_TTS_VOICE + ')',
     geminiConfigured: Boolean(GEMINI_API_KEY),
     geminiModel: GEMINI_MODEL,
     groqConfigured: Boolean(GROQ_API_KEY),
@@ -179,25 +179,6 @@ app.get('/health', (req, res) => {
     maps: true,
     mapsGoogle: Boolean(process.env.SERPER_API_KEY),
   });
-});
-
-// Endpoint SEMENTARA untuk mencicipi suara Gemini TTS (contoh suara Bahasa
-// Indonesia per voice). Dibatasi 20 request per proses supaya kuota gratis
-// tidak bisa dikuras; HAPUS endpoint ini setelah suara dipilih.
-// Pakai: /tts-sample?voice=Sulafat&text=Halo%20Chandra — mengembalikan WAV.
-let _sampleCount = 0;
-app.get('/tts-sample', async (req, res) => {
-  try {
-    if (_sampleCount >= 20) return res.status(429).json({ ok: false, error: 'Batas contoh suara tercapai (20).' });
-    const voice = String(req.query.voice || GEMINI_TTS_VOICE);
-    const text = String(req.query.text || 'Halo Chandra, saya Nadia. Senang bisa ngobrol denganmu hari ini.').slice(0, 200);
-    _sampleCount++;
-    const out = await geminiTTS(text, voice);
-    if (!out) return res.status(502).json({ ok: false, error: 'Gemini TTS gagal.' });
-    res.set('Content-Type', 'audio/wav');
-    res.set('Content-Disposition', `attachment; filename="nadia-${out.voice}.wav"`);
-    res.send(out.wav);
-  } catch (e) { res.status(500).json({ ok: false, error: String(e.message || e) }); }
 });
 
 const server = http.createServer(app);
@@ -347,11 +328,25 @@ async function weatherSearch(query) {
     const place = query.replace(/\b(cuaca|weather|prakiraan|hujan|gerimis|berawan|mendung|cerah|suhu|udara|hari ini|besok|saat ini|sekarang|nanti|gimana|bagaimana|tolong|dong|di|kota|kabupaten)\b/gi, ' ').replace(/[?.,]/g, ' ').replace(/\s+/g, ' ').trim() || 'Jember';
     const g = await geocodePlace(place);
     if (!g || !g.lat || !g.lon) return null;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 10000);
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${g.lat}&longitude=${g.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FJakarta&forecast_days=2`, { signal: ctrl.signal });
-    clearTimeout(t);
-    if (!r.ok) return null;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${g.lat}&longitude=${g.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FJakarta&forecast_days=2`;
+    // Open-Meteo membatasi per IP — kalau kena 429/5xx, coba sekali lagi
+    // setelah jeda 2 detik sebelum menyerah ke Tavily.
+    let r = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        r = await fetch(url, { signal: ctrl.signal });
+        clearTimeout(t);
+        if (r.ok || (r.status !== 429 && r.status < 500)) break;
+        await new Promise((res) => setTimeout(res, 2000));
+      } catch (e) {
+        clearTimeout(t);
+        if (attempt === 1) throw e;
+        await new Promise((res) => setTimeout(res, 2000));
+      }
+    }
+    if (!r || !r.ok) return null;
     const j = await r.json();
     const c = j.current || {};
     const d = j.daily || {};
@@ -1056,29 +1051,33 @@ async function runTurn(ws, history, userText) {
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
   ws.send(JSON.stringify({ type: 'reply', text: reply }));
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-  // Rantai suara: Edge GadisNeural (Nadia, perempuan, natural, utama) -> Google TTS id
-  // (perempuan, natural) -> Piper WAV (laki-laki, robotik; tidak ada di serv00) -> suara browser.
-  // Gemini TTS BELUM jadi suara utama — Chandra mau dengar contoh suaranya dulu
-  // di chat sebelum memilih; Gemini TTS untuk sekarang hanya dipakai endpoint
-  // /tts-sample. Kalau satu gagal, lanjut ke berikutnya — aplikasi tidak pernah diam.
-  let mp3 = await edgeNadiaTTS(reply);
-  if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
-  if (mp3) {
-    ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
+  // Rantai suara: Gemini TTS Kore (perempuan natural, utama — pilihan Chandra
+  // 2026-12-10) -> Edge GadisNeural (perempuan, natural) -> Google TTS id
+  // (perempuan, natural) -> Piper WAV (laki-laki, robotik; tidak ada di serv00)
+  // -> suara browser. Kalau satu gagal, lanjut ke berikutnya — aplikasi tidak
+  // pernah diam (kuota Gemini TTS habis pun Nadia tetap bersuara lewat Edge).
+  const gtts = await geminiTTS(reply);
+  if (gtts) {
+    ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: gtts.wav.toString('base64') }));
   } else {
-    const wav = await piperSpeak(reply);
-    if (wav) {
-      ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+    let mp3 = await edgeNadiaTTS(reply);
+    if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
+    if (mp3) {
+      ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
     } else {
-      ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+      const wav = await piperSpeak(reply);
+      if (wav) {
+        ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+      } else {
+        ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+      }
     }
   }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
 }
 
-// Gemini TTS — suara perempuan natural dari Gemini (pilihan Chandra 2026-12-10).
-// Untuk sekarang HANYA dipakai endpoint /tts-sample (contoh suara); suara utama
-// di runTurn tetap Edge GadisNeural sampai Chandra memilih setelah dengar contoh.
+// Gemini TTS — suara perempuan natural dari Gemini (pilihan Chandra 2026-12-10:
+// Kore, suara no. 4 dari contoh yang dikirim).
 // API mengembalikan PCM mentah 24 kHz 16-bit mono (base64) — dibungkus jadi WAV
 // supaya aplikasi bisa memutarnya (aplikasi sudah bisa memutar WAV base64).
 // Kalau gagal/kuota habis, kembalikan null supaya runTurn jatuh ke Edge.
