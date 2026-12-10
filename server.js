@@ -51,6 +51,11 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 // tidak tercantum (tidak tersedia). Override lewat env bila perlu.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
+// Suara Nadia: Gemini TTS (perempuan natural, pilihan Chandra 2026-12-10).
+// Voice bisa diganti lewat env GEMINI_TTS_VOICE tanpa ubah kode.
+// Model TTS utama + cadangan (model preview bisa dihentikan Google sewaktu-waktu).
+const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE || 'Sulafat';
+const GEMINI_TTS_MODELS = [process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts', 'gemini-3.1-flash-tts-preview'].filter((m, i, a) => m && a.indexOf(m) === i);
 // Config thinking PER KELUARGA MODEL (dokumen resmi Google, Generate Content API):
 //  - Gemini 2.5 ke bawah: thinkingBudget (token) — 0 = thinking dimatikan.
 //  - Gemini 3 ke atas: thinkingLevel — 'LOW' (cepat, latensi rendah; cocok
@@ -164,7 +169,7 @@ app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (r
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
-    voice: 'Nadia (id-ID-GadisNeural)',
+    voice: 'Nadia (Gemini TTS ' + GEMINI_TTS_VOICE + ')',
     geminiConfigured: Boolean(GEMINI_API_KEY),
     geminiModel: GEMINI_MODEL,
     groqConfigured: Boolean(GROQ_API_KEY),
@@ -174,6 +179,25 @@ app.get('/health', (req, res) => {
     maps: true,
     mapsGoogle: Boolean(process.env.SERPER_API_KEY),
   });
+});
+
+// Endpoint SEMENTARA untuk mencicipi suara Gemini TTS (contoh suara Bahasa
+// Indonesia per voice). Dibatasi 20 request per proses supaya kuota gratis
+// tidak bisa dikuras; HAPUS endpoint ini setelah suara dipilih.
+// Pakai: /tts-sample?voice=Sulafat&text=Halo%20Chandra — mengembalikan WAV.
+let _sampleCount = 0;
+app.get('/tts-sample', async (req, res) => {
+  try {
+    if (_sampleCount >= 20) return res.status(429).json({ ok: false, error: 'Batas contoh suara tercapai (20).' });
+    const voice = String(req.query.voice || GEMINI_TTS_VOICE);
+    const text = String(req.query.text || 'Halo Chandra, saya Nadia. Senang bisa ngobrol denganmu hari ini.').slice(0, 200);
+    _sampleCount++;
+    const out = await geminiTTS(text, voice);
+    if (!out) return res.status(502).json({ ok: false, error: 'Gemini TTS gagal.' });
+    res.set('Content-Type', 'audio/wav');
+    res.set('Content-Disposition', `attachment; filename="nadia-${out.voice}.wav"`);
+    res.send(out.wav);
+  } catch (e) { res.status(500).json({ ok: false, error: String(e.message || e) }); }
 });
 
 const server = http.createServer(app);
@@ -607,7 +631,13 @@ async function mapsRoute(from, to) {
 
 // Satu eksekusi tool (dipakai jalur Gemini dan Groq — nama + argumen sama).
 // web_search jadi default untuk nama tool apa pun yang tidak dikenal.
+// Nama tool dinormalisasi dulu: Gemini kadang mengembalikan nama dengan
+// namespace ('default_api:web_search') — nama itu tidak ada di daftar tool
+// yang dideklarasikan, sehingga Groq menolak history-nya ("Tools should
+// have a name!") dan hasil tool tidak cocok dengan panggilannya.
+function _normToolName(n) { return String(n || '').replace(/^[^:]+:/, ''); }
 async function runToolCall(toolName, args) {
+  toolName = _normToolName(toolName);
   try {
     if (toolName === 'maps_place') return await mapsPlace(String(args.query || ''), String(args.location || ''));
     if (toolName === 'maps_route') return await mapsRoute(String(args.from || ''), String(args.to || ''));
@@ -727,6 +757,11 @@ async function geminiStream(model, body, onToken) {
   let finishReason = '';
   let candCount = 0;
   const functionCalls = [];
+  // Signature terakhir yang terlihat di respons ini (di part mana pun).
+  // Gemini 3 kadang menaruh thoughtSignature di part teks, bukan di part
+  // functionCall — kalau hanya dibaca dari part functionCall, signature
+  // yang ada bisa terlewat dan request berikutnya ditolak 400.
+  let lastSig = '';
 
   // Parse satu event SSE (string). Satu event bisa berisi beberapa baris
   // 'data:' (data JSON multi-baris digabung); baris lain diabaikan.
@@ -753,7 +788,8 @@ async function geminiStream(model, body, onToken) {
     if (cand.finishReason) finishReason = cand.finishReason;
     for (const p of (cand.content?.parts || [])) {
       if (typeof p.text === 'string' && p.text) { full += p.text; if (onToken) onToken(p.text); }
-      if (p.functionCall) functionCalls.push({ name: p.functionCall.name || '', args: p.functionCall.args || {}, thoughtSignature: p.thoughtSignature || null });
+      if (p.thoughtSignature) lastSig = p.thoughtSignature;
+      if (p.functionCall) functionCalls.push({ name: p.functionCall.name || '', args: p.functionCall.args || {}, thoughtSignature: p.thoughtSignature || lastSig || null });
     }
   };
 
@@ -809,6 +845,20 @@ function historyToGeminiContents(history, model) {
     if (last && last.role === role) last.parts.push(...clean);
     else contents.push({ role, parts: clean });
   };
+  // Panggilan tool yang signature-nya tersimpan untuk model ini — hanya
+  // ini yang boleh dikirim ulang sebagai functionCall. Gemini 3 menolak
+  // functionCall tanpa thoughtSignature dengan 400 ("Function call is
+  // missing a thought_signature"), dan model kadang memang tidak
+  // mengembalikan signature sama sekali (thinking minimal). Panggilan tanpa
+  // signature dihilangkan dari struktur tool; hasilnya disampaikan sebagai
+  // teks biasa supaya model tetap bisa menjawab dari hasil pencarian.
+  const okCalls = new Set();
+  for (const m of history) {
+    for (const c of (m.tool_calls || [])) {
+      const stored = history._geminiSigs && history._geminiSigs[c.id];
+      if (stored && stored.model === model && stored.sig) okCalls.add(c.id);
+    }
+  }
   for (const m of history) {
     if (m.role === 'user') {
       push('user', [{ text: m.content || '' }]);
@@ -816,7 +866,7 @@ function historyToGeminiContents(history, model) {
       const parts = [];
       if (m.content) parts.push({ text: m.content });
       for (const c of (m.tool_calls || [])) {
-        if (!c.function?.name) continue;
+        if (!c.function?.name || !okCalls.has(c.id)) continue;
         let args = {};
         try { args = JSON.parse(c.function.arguments || '{}'); } catch (_) {}
         const part = { functionCall: { name: c.function.name, args } };
@@ -827,12 +877,18 @@ function historyToGeminiContents(history, model) {
       push('model', parts);
     } else if (m.role === 'tool') {
       let name = '';
+      let callId = '';
       for (const mm of history) {
         const found = (mm.tool_calls || []).find((c) => c.id === m.tool_call_id);
-        if (found) { name = found.function?.name || ''; break; }
+        if (found) { name = found.function?.name || ''; callId = found.id; break; }
       }
       if (!name) continue; // hasil tool tanpa panggilan yang cocok: buang
-      push('user', [{ functionResponse: { name, response: { result: m.content || '' } } }]);
+      if (okCalls.has(callId)) {
+        push('user', [{ functionResponse: { name, response: { result: m.content || '' } } }]);
+      } else {
+        // Tanpa signature: sampaikan hasil sebagai teks biasa.
+        push('user', [{ text: `Hasil ${name}: ${m.content || ''}` }]);
+      }
     }
   }
   while (contents.length && contents[0].role !== 'user') contents.shift();
@@ -885,7 +941,7 @@ async function geminiChatMaybeSearch(history, onToken, model) {
     const toolCalls = res.functionCalls.map((fc, i) => ({
       id: `gemini-${Date.now()}-${round}-${i}`,
       type: 'function',
-      function: { name: fc.name, arguments: JSON.stringify(fc.args || {}) },
+      function: { name: _normToolName(fc.name), arguments: JSON.stringify(fc.args || {}) },
     }));
     history.push({ role: 'assistant', content: res.text || '', tool_calls: toolCalls });
     // Simpan thoughtSignature per tool call (untuk di-echo di request
@@ -903,7 +959,7 @@ async function geminiChatMaybeSearch(history, onToken, model) {
     }
     for (let i = 0; i < res.functionCalls.length; i++) {
       const fc = res.functionCalls[i];
-      const result = await runToolCall(fc.name, fc.args || {});
+      const result = await runToolCall(toolCalls[i].function.name, fc.args || {});
       history.push({ role: 'tool', tool_call_id: toolCalls[i].id, content: result });
     }
     if (history.length > 20) history.splice(0, history.length - 20);
@@ -1000,22 +1056,87 @@ async function runTurn(ws, history, userText) {
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
   ws.send(JSON.stringify({ type: 'reply', text: reply }));
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-  // Rantai suara: Edge GadisNeural (Nadia, perempuan, natural, utama) -> Google TTS id
-  // (perempuan, natural) -> Piper WAV (laki-laki, robotik; tidak ada di serv00) -> suara browser.
+  // Rantai suara: Gemini TTS (perempuan natural, utama) -> Edge GadisNeural
+  // (perempuan, natural) -> Google TTS id (perempuan, natural) -> Piper WAV
+  // (laki-laki, robotik; tidak ada di serv00) -> suara browser.
   // Kalau satu gagal, lanjut ke berikutnya — aplikasi tidak pernah diam.
-  let mp3 = await edgeNadiaTTS(reply);
-  if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
-  if (mp3) {
-    ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
+  const gtts = await geminiTTS(reply);
+  if (gtts) {
+    ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: gtts.wav.toString('base64') }));
   } else {
-    const wav = await piperSpeak(reply);
-    if (wav) {
-      ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+    let mp3 = await edgeNadiaTTS(reply);
+    if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
+    if (mp3) {
+      ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
     } else {
-      ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+      const wav = await piperSpeak(reply);
+      if (wav) {
+        ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+      } else {
+        ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
+      }
     }
   }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+}
+
+// Gemini TTS — suara perempuan natural dari Gemini (pilihan Chandra 2026-12-10).
+// API mengembalikan PCM mentah 24 kHz 16-bit mono (base64) — dibungkus jadi WAV
+// supaya aplikasi bisa memutarnya (aplikasi sudah bisa memutar WAV base64).
+// Kalau gagal/kuota habis, kembalikan null supaya runTurn jatuh ke Edge.
+// Model utama yang 404/400 (sudah dihentikan Google) -> coba model cadangan.
+const GEMINI_TTS_VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algenib', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Algieba', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sulafat', 'Alnilam', 'Rasalgethi', 'Sadachbia', 'Sadaltager'];
+function pcmToWav(pcm, sampleRate = 24000) {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); // byte rate (sampleRate * 1 ch * 2 byte)
+  header.writeUInt16LE(2, 32); // block align
+  header.writeUInt16LE(16, 34); // bits per sample
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+async function geminiTTS(text, voiceName) {
+  if (!GEMINI_API_KEY) return null;
+  const voice = GEMINI_TTS_VOICES.includes(voiceName) ? voiceName : GEMINI_TTS_VOICE;
+  const clean = String(text || '').trim().slice(0, 1000);
+  if (!clean) return null;
+  for (const model of GEMINI_TTS_MODELS) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 60000);
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: clean }] }],
+          generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+        }),
+      });
+      clearTimeout(t);
+      if (!r.ok) {
+        console.error(`Gemini TTS ${model} gagal:`, r.status);
+        if (r.status === 404 || r.status === 400) continue; // coba model berikutnya
+        return null;
+      }
+      const j = await r.json();
+      const part = (j.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
+      if (!part) { console.error(`Gemini TTS ${model}: tidak ada audio`); return null; }
+      const pcm = Buffer.from(part.inlineData.data, 'base64');
+      if (pcm.length < 1000) { console.error(`Gemini TTS ${model}: audio kosong`); return null; }
+      console.log(`Gemini TTS ${model} (${voice}): ${pcm.length} byte PCM`);
+      return { wav: pcmToWav(pcm), voice, model };
+    } catch (e) { console.error(`Gemini TTS ${model} gagal:`, e.message); return null; }
+  }
+  return null;
 }
 
 // Microsoft Edge TTS id-ID-GadisNeural — Nadia, perempuan, natural, tanpa key/kartu.
