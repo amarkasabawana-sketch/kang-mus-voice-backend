@@ -1105,33 +1105,43 @@ async function geminiTTS(text, voiceName) {
   const voice = GEMINI_TTS_VOICES.includes(voiceName) ? voiceName : GEMINI_TTS_VOICE;
   const clean = String(text || '').trim().slice(0, 1000);
   if (!clean) return null;
-  for (const model of GEMINI_TTS_MODELS) {
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 60000);
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: clean }] }],
-          generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
-        }),
-      });
-      clearTimeout(t);
-      if (!r.ok) {
-        console.error(`Gemini TTS ${model} gagal:`, r.status);
-        if (r.status === 404 || r.status === 400) continue; // coba model berikutnya
-        return null;
-      }
-      const j = await r.json();
-      const part = (j.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
-      if (!part) { console.error(`Gemini TTS ${model}: tidak ada audio`); return null; }
-      const pcm = Buffer.from(part.inlineData.data, 'base64');
-      if (pcm.length < 1000) { console.error(`Gemini TTS ${model}: audio kosong`); return null; }
-      console.log(`Gemini TTS ${model} (${voice}): ${pcm.length} byte PCM`);
-      return { wav: pcmToWav(pcm), voice, model };
-    } catch (e) { console.error(`Gemini TTS ${model} gagal:`, e.message); return null; }
+  for (let round = 0; round < 2; round++) {
+    let saw429 = false;
+    for (const model of GEMINI_TTS_MODELS) {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 60000);
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: clean }] }],
+            generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+          }),
+        });
+        clearTimeout(t);
+        if (!r.ok) {
+          console.error(`Gemini TTS ${model} gagal:`, r.status);
+          // 404/400 (model dihentikan) dan 429 (rate limit) -> coba model
+          // berikutnya; kuota bisa berbeda per model, jadi model cadangan
+          // kadang berhasil saat model utama ditolak.
+          if (r.status === 404 || r.status === 400 || r.status === 429) { if (r.status === 429) saw429 = true; continue; }
+          return null;
+        }
+        const j = await r.json();
+        const part = (j.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
+        if (!part) { console.error(`Gemini TTS ${model}: tidak ada audio`); return null; }
+        const pcm = Buffer.from(part.inlineData.data, 'base64');
+        if (pcm.length < 1000) { console.error(`Gemini TTS ${model}: audio kosong`); return null; }
+        console.log(`Gemini TTS ${model} (${voice}): ${pcm.length} byte PCM`);
+        return { wav: pcmToWav(pcm), voice, model };
+      } catch (e) { console.error(`Gemini TTS ${model} gagal:`, e.message); return null; }
+    }
+    // Semua model ditolak 429 di ronde ini — jeda 8 detik lalu coba sekali
+    // lagi (jendela rate limit bisa bergeser); kalau bukan 429, langsung menyerah.
+    if (round === 0 && saw429) await new Promise((res) => setTimeout(res, 8000));
+    else break;
   }
   return null;
 }
