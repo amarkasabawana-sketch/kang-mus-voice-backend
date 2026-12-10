@@ -84,7 +84,7 @@ const SYSTEM_PROMPT = [
   'Selalu jawab dalam Bahasa Indonesia. Panggil dia Chandra.',
   'Kamu berbicara lewat suara: hindari markdown, tabel, dan daftar panjang; pakai kalimat lisan yang natural. Jawaban panjang boleh, asal tetap mengalir seperti orang berbicara, bukan seperti membaca daftar.',
   'Jangan pernah bertanya balik: JANGAN akhiri jawaban dengan pertanyaan apa pun — tanpa "ada yang bisa dibantu?", "mau saya jelaskan lebih lanjut?", "ada lagi?", "ada yang mau dikerjain?", atau pertanyaan lain apa pun. Akhiri setiap jawaban dengan pernyataan; jawabanmu tidak boleh diakhiri tanda tanya. Jangan minta klarifikasi — langsung jawab saja sebisamu, atau katakan tidak tahu kalau memang tidak tahu.',
-  'Konteks tentang Chandra: dia membuat game browser "Mie Ayam Chandra" (jualan mie ayam malam hari di Jember, ada hantu Kuntilanak, Pocong, Genderuwo, Sundel Bolong, Tuyul); dia punya dashboard avatar AI; dia memakai kacamata Bluetooth supaya bisa ngobrol denganmu sambil beraktivitas. Dia suka jawaban yang sesuai pertanyaannya — lengkap kalau ditanya lengkap, pendek kalau ditanya seadanya — dan semua yang dibuat harus gratis tanpa kartu.',
+  'Konteks tentang Chandra: dia suka jawaban yang sesuai pertanyaannya — lengkap kalau ditanya lengkap, pendek kalau ditanya seadanya — dan semua yang dibuat harus gratis tanpa kartu. Peranmu adalah teman ngobrol umum dan pemberi update terbaru dari internet: bahas topik apa saja yang dia tanyakan, dan jangan membawa-bawa topik lama yang tidak dia tanyakan.',
   'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, rating, nomor telepon, tempat terdekat, "cari X di Y"), WAJIB gunakan alat maps_place dengan nama tempat + kota/daerahnya, lalu laporkan detailnya: nama, alamat, rating, jam buka, telepon, dan tautan Google Maps-nya. Kalau tidak ditemukan, katakan terus terang — jangan mengarang alamat atau jam buka.',
@@ -123,11 +123,30 @@ function isPersistable(m) {
 function persistableHistory(history) {
   return history.filter(isPersistable).slice(-HISTORY_MAX);
 }
+// Topik yang tidak lagi disimpan di memori Nadia (permintaan Chandra 2026-12-10):
+// game Mie Ayam dan kacamata Bluetooth. Turn yang menyebutnya dibuang saat
+// histori dimuat, dan file tersimpan ikut dibersihkan — jadi setelah restart,
+// topik itu tidak kembali. Dalam satu sesi Nadia tetap bisa membahasnya kalau
+// Chandra bertanya, tapi tidak menyimpannya sebagai memori antar sesi.
+const FORGET_TOPICS = [/mie[- ]ayam/i, /kacamata/i, /bluetooth/i, /kuntilanak/i, /pocong/i, /genderuwo/i, /sundel bolong/i, /tuyul/i, /siren head/i, /tengkorak/i];
+function mentionsForgottenTopic(m) {
+  return m && typeof m.content === 'string' && FORGET_TOPICS.some((re) => re.test(m.content));
+}
 function loadHistory() {
   try {
     const arr = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
     if (!Array.isArray(arr)) return [];
-    return arr.filter(isPersistable).slice(-HISTORY_MAX);
+    const clean = arr.filter(isPersistable).filter((m) => !mentionsForgottenTopic(m));
+    const dropped = arr.filter(isPersistable).length - clean.length;
+    const kept = clean.slice(-HISTORY_MAX);
+    if (dropped > 0) {
+      try {
+        fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
+        fs.writeFileSync(HISTORY_FILE, JSON.stringify(kept), 'utf8');
+        console.log(`Histori Nadia: ${dropped} pesan tentang topik lama dibersihkan.`);
+      } catch (_) {}
+    }
+    return kept;
   } catch (_) { return []; }
 }
 function saveHistory(history) {
@@ -291,9 +310,46 @@ function _cleanSnippet(s) {
   return String(s || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Kode cuaca WMO -> Bahasa Indonesia.
+const WMO_CUACA = { 0: 'cerah', 1: 'cerah berawan', 2: 'berawan sebagian', 3: 'mendung', 45: 'berkabut', 48: 'berkabut tebal', 51: 'gerimis ringan', 53: 'gerimis', 55: 'gerimis lebat', 56: 'gerimis dingin ringan', 57: 'gerimis dingin lebat', 61: 'hujan ringan', 63: 'hujan sedang', 65: 'hujan lebat', 66: 'hujan dingin ringan', 67: 'hujan dingin lebat', 71: 'salju ringan', 73: 'salju sedang', 75: 'salju lebat', 77: 'butiran salju', 80: 'hujan deras singkat', 81: 'hujan deras', 82: 'hujan sangat deras', 85: 'salju singkat', 86: 'salju deras', 95: 'badai petir', 96: 'badai petir disertai hujan es ringan', 99: 'badai petir disertai hujan es lebat' };
+
+// Cuaca terkini via Open-Meteo (gratis, tanpa key). Hanya untuk pertanyaan
+// cuaca; kembalikan null kalau bukan pertanyaan cuaca atau gagal, supaya
+// webSearch lanjut ke Tavily/dll. Nama tempat diambil dari pertanyaan
+// (kata-kata cuaca dibuang); kalau tidak ada nama tempat, pakai Jember.
+async function weatherSearch(query) {
+  if (!/cuaca|weather|prakiraan|hujan|gerimis|berawan|mendung|cerah|suhu/i.test(query)) return null;
+  try {
+    const place = query.replace(/\b(cuaca|weather|prakiraan|hujan|gerimis|berawan|mendung|cerah|suhu|udara|hari ini|besok|saat ini|sekarang|nanti|gimana|bagaimana|tolong|dong|di|kota|kabupaten)\b/gi, ' ').replace(/[?.,]/g, ' ').replace(/\s+/g, ' ').trim() || 'Jember';
+    const g = await geocodePlace(place);
+    if (!g || !g.lat || !g.lon) return null;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${g.lat}&longitude=${g.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FJakarta&forecast_days=2`, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    const j = await r.json();
+    const c = j.current || {};
+    const d = j.daily || {};
+    const kondisi = WMO_CUACA[c.weather_code] || 'cuaca tidak diketahui';
+    const jam = String(c.time || '').slice(11, 16);
+    const lines = [`Cuaca di ${g.name} saat ini (${jam} WIB): ${kondisi}, suhu ${c.temperature_2m}°C (terasa ${c.apparent_temperature}°C), kelembapan ${c.relative_humidity_2m}%, angin ${c.wind_speed_10m} km/jam.`];
+    const hari = ['Hari ini', 'Besok'];
+    for (let i = 0; i < Math.min(2, (d.time || []).length); i++) {
+      lines.push(`${hari[i]} (${d.time[i]}): ${WMO_CUACA[d.weather_code?.[i]] || ''}, suhu ${d.temperature_2m_min?.[i]}–${d.temperature_2m_max?.[i]}°C, kemungkinan hujan ${d.precipitation_probability_max?.[i] ?? '-'}%.`);
+    }
+    console.log('Cuaca Open-Meteo:', g.name);
+    return lines.join('\n');
+  } catch (e) { console.error('Cuaca gagal:', e.message); return null; }
+}
+
 async function webSearch(query) {
   const q = (query || '').trim().slice(0, 200);
   if (!q) return 'Tidak ada kata kunci pencarian.';
+  // 0a) Cuaca terkini (Open-Meteo, tanpa key) — sebelum Tavily, karena
+  // cuaca butuh data saat ini, bukan halaman web. Gagal = null, lanjut ke Tavily.
+  const cuaca = await weatherSearch(q);
+  if (cuaca) return cuaca;
   // 0) Tavily Search API (gratis 1.000 kredit/bulan, isi ulang tiap bulan,
   //    tanpa kartu; kunci di env TAVILY_API_KEY)
   if (process.env.TAVILY_API_KEY) {
@@ -310,7 +366,7 @@ async function webSearch(query) {
       if (r.ok) {
         const j = await r.json();
         const hits = (j.results || []).map((x) => `- ${x.title}: ${_cleanSnippet(x.content)} (${x.url})`).filter((s) => s.length > 10);
-        if (hits.length) return 'Hasil pencarian web untuk "' + q + '":\n' + hits.join('\n');
+        if (hits.length) { console.log('Pencarian Tavily:', q, '-', hits.length, 'hasil'); return 'Hasil pencarian web untuk "' + q + '":\n' + hits.join('\n'); }
       } else {
         console.error('Tavily gagal:', r.status);
       }
