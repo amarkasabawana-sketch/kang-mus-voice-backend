@@ -1,22 +1,29 @@
 // Nadia voice backend — REAL, bukan demo. (Otak: Kang Mus; suara: Nadia.)
 // Alur: aplikasi HP kirim audio (WebM/Opus) lewat WebSocket /voice
-//   -> Groq Whisper Large v3 (language=id) -> teks
-//   -> Groq openai/gpt-oss-20b (system prompt persona Nadia, Bahasa Indonesia, streaming)
-//      + alat web_search: kalau pengguna menanyakan info terbaru, model memanggil
-//      pencarian web gratis (DuckDuckGo, fallback Wikipedia) dan menjawab dari hasilnya.
+//   -> Groq Whisper Large v3 (language=id) -> teks  [STT TETAP Groq]
+//   -> Gemini gratis (system prompt persona Nadia, Bahasa Indonesia, streaming)
+//      + alat web_search/maps: kalau pengguna menanyakan info terbaru/tempat/rute,
+//      model memanggil alat, server mencari, lalu model menjawab dari hasilnya.
+//      Rantai model: GEMINI_MODEL (utama) -> GEMINI_FALLBACK_MODEL -> Groq
+//      (cadangan terakhir; semua error Gemini kecuali 401/403 auth mencoba
+//      model berikutnya sebelum menyerah).
 //   -> suara: Edge TTS id-ID-GadisNeural (perempuan, Nadia, natural, utama, via Python
 //      edge-tts) -> Google TTS id (fallback) -> Piper id_ID-news_tts-medium WAV
 //      (fallback, tidak tersedia di serv00/FreeBSD) -> speechSynthesis browser (fallback terakhir) -> HP/kacamata
 //   -> HP memutar audio lewat speaker kacamata Bluetooth.
 // Mode teks: aplikasi kirim JSON {type:'text', text} lewat WebSocket yang sama
 //   dan menjalani pipeline yang persis sama, hanya tanpa langkah Whisper.
-// Kalau GROQ_API_KEY tidak ada atau Groq gagal, server mengirim {type:'error'}
-// dan TIDAK menjawab sendiri. Aplikasi wajib menampilkan error itu, bukan demo.
+// Kalau tidak ada key LLM (GEMINI_API_KEY dan GROQ_API_KEY) atau semua model
+// gagal, server mengirim {type:'error'} dan TIDAK menjawab sendiri. Aplikasi
+// wajib menampilkan error itu, bukan demo.
 //
-// Env yang wajib (di Render: Environment Variables, jangan pernah di-commit):
-//   GROQ_API_KEY=gsk_...
+// Env yang wajib (di blitz Environment, jangan pernah di-commit):
+//   GEMINI_API_KEY=...        (otak utama; gratis dari Google AI Studio)
+//   GEMINI_MODEL=gemini-3.5-flash-lite   (opsional; kuota Free tertinggi di proyek ini: 500 RPD)
+//   GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite   (opsional; 500 RPD)
+//   GROQ_API_KEY=gsk_...      (STT Whisper + otak cadangan)
 //   GROQ_LLM_MODEL=openai/gpt-oss-20b   (opsional; llama-3.1-8b-instant sudah tidak tersedia untuk akun gratis sejak Nov 2026 — Groq mengembalikannya 404 model_not_found)
-//   PORT (diisi Render otomatis)
+//   PORT (diisi platform otomatis)
 // Piper: binary + model diunduh saat build (lihat render.yaml / build.sh).
 //   PIPER_BIN=/opt/piper/piper  PIPER_MODEL=/opt/piper/id_ID-news_tts-medium.onnx
 // Kalau Piper belum terpasang, server tetap jalan tapi mengirim teks + flag
@@ -34,6 +41,32 @@ const path = require('path');
 const PORT = process.env.PORT || 3000;
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
 const GROQ_LLM_MODEL = process.env.GROQ_LLM_MODEL || 'openai/gpt-oss-20b';
+// Otak utama: Gemini gratis (Google AI Studio, tanpa kartu). STT tetap Groq
+// Whisper — yang diganti hanya LLM/chat. Rantai model kalau kuota/model gagal:
+// GEMINI_MODEL -> GEMINI_FALLBACK_MODEL -> Groq (GROQ_LLM_MODEL).
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+// Default dipilih dari kuota ASLI proyek ini di AI Studio (Free tier):
+// gemini-3.5-flash-lite dan gemini-3.1-flash-lite masing-masing 500 RPD,
+// sementara gemini-2.5-flash-lite hanya 20 RPD dan gemini-2.5-flash (teks)
+// tidak tercantum (tidak tersedia). Override lewat env bila perlu.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
+// Config thinking PER KELUARGA MODEL (dokumen resmi Google, Generate Content API):
+//  - Gemini 2.5 ke bawah: thinkingBudget (token) — 0 = thinking dimatikan.
+//  - Gemini 3 ke atas: thinkingLevel — 'LOW' (cepat, latensi rendah; cocok
+//    untuk voice assistant). Kedua field SALING EKSKLUSIF; salah kirim = 400.
+// Model tak dikenal dianggap generasi terbaru (thinkingLevel).
+// Default thinking kedua model 3.x ini adalah 'minimal' (nyaris tanpa
+// thinking); 'LOW' dipilih supaya masih ada penalaran singkat untuk
+// tool calling, tanpa lambat.
+function geminiGenerationConfig(model) {
+  const m = String(model || '').match(/gemini-(\d+)/);
+  const major = m ? parseInt(m[1], 10) : 99;
+  const thinkingConfig = major >= 3 ? { thinkingLevel: 'LOW' } : { thinkingBudget: 0 };
+  return { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig };
+}
+// Model chat yang terakhir berhasil dipakai (untuk /health dan pesan 'ready').
+let activeChatModel = GEMINI_API_KEY ? GEMINI_MODEL : GROQ_LLM_MODEL;
 const _piperLocal = path.join(__dirname, 'piper');
 // Piper dicari otomatis: env hanya dipakai kalau filenya benar-benar ada,
 // lalu ./piper di dalam repo (easyhost/Glitch), lalu /opt/piper (Render/Koyeb).
@@ -63,9 +96,11 @@ app.get('/health', (req, res) => {
   res.json({
     ok: true,
     voice: 'Nadia (id-ID-GadisNeural)',
+    geminiConfigured: Boolean(GEMINI_API_KEY),
+    geminiModel: GEMINI_MODEL,
     groqConfigured: Boolean(GROQ_API_KEY),
     piperConfigured: Boolean(PIPER_BIN && PIPER_MODEL && fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)),
-    model: GROQ_LLM_MODEL,
+    model: activeChatModel,
     search: true,
     maps: true,
     mapsGoogle: Boolean(process.env.SERPER_API_KEY),
@@ -464,6 +499,16 @@ async function mapsRoute(from, to) {
   return `Dari ${a.name} ke ${b.name}: jarak garis lurus sekitar ${km} km (rute jalan tidak bisa dihitung saat ini).`;
 }
 
+// Satu eksekusi tool (dipakai jalur Gemini dan Groq — nama + argumen sama).
+// web_search jadi default untuk nama tool apa pun yang tidak dikenal.
+async function runToolCall(toolName, args) {
+  try {
+    if (toolName === 'maps_place') return await mapsPlace(String(args.query || ''), String(args.location || ''));
+    if (toolName === 'maps_route') return await mapsRoute(String(args.from || ''), String(args.to || ''));
+    return await webSearch(String(args.query || ''));
+  } catch (e) { return 'Pencarian gagal: ' + (e.message || e); }
+}
+
 // Satu turn chat dengan kemungkinan pencarian web: ronde non-streaming dulu
 // untuk melihat apakah model memanggil web_search; kalau ya, jalankan
 // pencarian, masukkan hasilnya, lalu jawaban akhir tetap streaming seperti biasa.
@@ -486,10 +531,7 @@ async function groqChatMaybeSearch(history, onToken) {
       let result = 'Pencarian gagal.';
       try {
         const args = JSON.parse(call.function?.arguments || '{}');
-        const toolName = call.function?.name || '';
-        if (toolName === 'maps_place') result = await mapsPlace(String(args.query || ''), String(args.location || ''));
-        else if (toolName === 'maps_route') result = await mapsRoute(String(args.from || ''), String(args.to || ''));
-        else result = await webSearch(String(args.query || ''));
+        result = await runToolCall(call.function?.name || '', args);
       } catch (e) { result = 'Pencarian gagal: ' + (e.message || e); }
       history.push({ role: 'tool', tool_call_id: call.id, content: result });
     }
@@ -497,6 +539,266 @@ async function groqChatMaybeSearch(history, onToken) {
     if (round === 1) return groqChat(history, onToken);
   }
   return groqChat(history, onToken);
+}
+
+// ==================== Gemini (otak utama, gratis) ====================
+// REST mentah (tanpa dependensi npm baru), sesuai dokumentasi resmi Google
+// (ai.google.dev — Generate Content API, v1beta):
+//   POST https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse
+//   header: x-goog-api-key: <key>, Content-Type: application/json
+//   body: systemInstruction {parts:[{text}]}, contents [{role:'user'|'model',
+//   parts:[{text} | {functionCall:{name,args}} | {functionResponse:{name,response}}]}],
+//   tools [{functionDeclarations:[{name, description, parameters}]}],
+//   generationConfig {temperature, maxOutputTokens, thinkingConfig:
+//   thinkingBudget:0 (Gemini 2.5) atau thinkingLevel:'LOW' (Gemini 3+)}
+//   SSE: baris `data: ` berisi JSON {candidates:[{content:{parts}, finishReason}]}.
+// CATATAN thoughtSignature (Gemini 3, function calling): model mengembalikan
+// thoughtSignature pada part functionCall, dan request BERIKUTNYA dalam turn
+// yang sama WAJIB meng-echo-nya verbatim — kalau tidak, API menolak 400.
+// geminiStream menangkap signature itu; geminiChatMaybeSearch menyimpannya
+// di history._geminiSigs (properti sampingan array — spread [...history] ke
+// Groq TIDAK menyalinnya, jadi jalur Groq tidak tercemar); dan
+// historyToGeminiContents menempelkannya lagi pada part functionCall,
+// hanya untuk model yang sama (signature hanya kompatibel dengan model
+// yang menghasilkannya). Text/chat tanpa tool tidak divalidasi ketat.
+
+function _geminiErrorMessage(text) {
+  try { const j = JSON.parse(text); if (j.error?.message) return j.error.message; } catch (_) {}
+  return String(text || '').slice(0, 300);
+}
+
+// Satu request streaming ke satu model Gemini. 429 dicoba sekali lagi
+// (seperti groqChatFetch) sebelum menyerah ke model berikutnya.
+async function geminiStreamRequest(model, body) {
+  const cleanModel = String(model || '').replace(/^models\//, '');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (r.status !== 429 || attempt === 1) return r;
+    let waitMs = 3000;
+    try {
+      const errText = await r.text();
+      const m = errText.match(/(?:try again|retry) in ([\d.]+)s/i);
+      if (m) waitMs = Math.min(Math.ceil(parseFloat(m[1]) * 1000) + 500, 30000);
+      else { const ra = r.headers.get('retry-after'); if (ra) waitMs = Math.min(parseFloat(ra) * 1000, 30000); }
+    } catch (_) {}
+    console.error('Gemini 429 — coba lagi dalam', waitMs, 'ms');
+    await new Promise((res) => setTimeout(res, waitMs));
+  }
+}
+
+// Streaming SSE Gemini: kumpulkan teks (onToken per potongan, seperti
+// groqChat) dan functionCall. onToken boleh null (ronde tool).
+// Mengembalikan {text, functionCalls:[{name, args}]}. Lempar Error dengan
+// .status (429/404/...) supaya rantai model bisa memutuskan fallback.
+async function geminiStream(model, body, onToken) {
+  const r = await geminiStreamRequest(model, body);
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    const err = new Error(`Gemini gagal (${model}): ${r.status} ${_geminiErrorMessage(txt)}`);
+    err.status = r.status;
+    throw err;
+  }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let full = '';
+  let blockedReason = '';
+  const functionCalls = [];
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const events = buf.split('\n\n');
+    buf = events.pop();
+    for (const ev of events) {
+      const line = ev.trim();
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let j;
+      try { j = JSON.parse(data); } catch (_) { continue; }
+      if (j.error) {
+        const err = new Error(`Gemini gagal (${model}): ${j.error.message || j.error.status || 'stream error'}`);
+        err.status = j.error.code || 0;
+        throw err;
+      }
+      if (j.promptFeedback?.blockReason) blockedReason = j.promptFeedback.blockReason;
+      const cand = j.candidates?.[0];
+      if (!cand) continue;
+      for (const p of (cand.content?.parts || [])) {
+        if (typeof p.text === 'string' && p.text) { full += p.text; if (onToken) onToken(p.text); }
+        if (p.functionCall) functionCalls.push({ name: p.functionCall.name || '', args: p.functionCall.args || {}, thoughtSignature: p.thoughtSignature || null });
+      }
+    }
+  }
+  if (!full && !functionCalls.length && blockedReason) {
+    throw new Error(`Gemini menolak permintaan (safety filter: ${blockedReason}).`);
+  }
+  return { text: full.trim(), functionCalls };
+}
+
+// Konversi history format OpenAI [{role, content, tool_calls?}] -> contents
+// Gemini [{role:'user'|'model', parts}]. System prompt TIDAK masuk contents
+// (ia dikirim sebagai systemInstruction). Aturan Gemini yang dijaga:
+//  - role 'assistant' -> 'model'; pesan tool -> 'user' dengan functionResponse
+//  - dua contents berurutan dengan role sama TIDAK BOLEH: digabung parts-nya
+//  - contents pertama harus role 'user': buang model di depan kalau ada
+//    (bisa terjadi kalau history terpotong max 20 entri).
+// `model` = model yang dipakai request ini; signature hanya di-echo kalau
+// modelnya sama dengan yang menghasilkannya.
+function historyToGeminiContents(history, model) {
+  const contents = [];
+  const push = (role, parts) => {
+    const clean = parts.filter((p) => p && (p.text !== '' || p.functionCall || p.functionResponse));
+    if (!clean.length) return;
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts.push(...clean);
+    else contents.push({ role, parts: clean });
+  };
+  for (const m of history) {
+    if (m.role === 'user') {
+      push('user', [{ text: m.content || '' }]);
+    } else if (m.role === 'assistant') {
+      const parts = [];
+      if (m.content) parts.push({ text: m.content });
+      for (const c of (m.tool_calls || [])) {
+        if (!c.function?.name) continue;
+        let args = {};
+        try { args = JSON.parse(c.function.arguments || '{}'); } catch (_) {}
+        const part = { functionCall: { name: c.function.name, args } };
+        const stored = history._geminiSigs && history._geminiSigs[c.id];
+        if (stored && stored.model === model && stored.sig) part.thoughtSignature = stored.sig;
+        parts.push(part);
+      }
+      push('model', parts);
+    } else if (m.role === 'tool') {
+      let name = '';
+      for (const mm of history) {
+        const found = (mm.tool_calls || []).find((c) => c.id === m.tool_call_id);
+        if (found) { name = found.function?.name || ''; break; }
+      }
+      if (!name) continue; // hasil tool tanpa panggilan yang cocok: buang
+      push('user', [{ functionResponse: { name, response: { result: m.content || '' } } }]);
+    }
+  }
+  while (contents.length && contents[0].role !== 'user') contents.shift();
+  if (!contents.length) contents.push({ role: 'user', parts: [{ text: 'Halo' }] });
+  return contents;
+}
+
+// Skema tool OpenAI (type huruf kecil) -> skema Gemini (type HURUF BESAR).
+function _geminiSchema(schema) {
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === 'type' && typeof v === 'string') out[k] = v.toUpperCase();
+    else if (k === 'properties' && v && typeof v === 'object') {
+      out[k] = {};
+      for (const [pk, pv] of Object.entries(v)) out[k][pk] = _geminiSchema(pv);
+    } else if (k === 'items' && v && typeof v === 'object') out[k] = _geminiSchema(v);
+    else out[k] = v;
+  }
+  return out;
+}
+
+function geminiTools() {
+  return [{ functionDeclarations: NADIA_TOOLS.map((t) => ({
+    name: t.function.name,
+    description: t.function.description,
+    parameters: _geminiSchema(t.function.parameters),
+  })) }];
+}
+
+// Satu turn chat via satu model Gemini, cerminan groqChatMaybeSearch:
+// maks 2 ronde tool (ronde streaming tanpa onToken — teks ronde tool bukan
+// jawaban akhir), lalu jawaban akhir streaming ke HP seperti biasa.
+async function geminiChatMaybeSearch(history, onToken, model) {
+  for (let round = 0; round < 2; round++) {
+    const res = await geminiStream(model, {
+      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents: historyToGeminiContents(history, model),
+      tools: geminiTools(),
+      generationConfig: geminiGenerationConfig(model),
+    }, null);
+    if (!res.functionCalls.length) {
+      // Tidak ada tool call — teks ini JAWABAN AKHIRNYA. Kirim sekaligus
+      // ke HP (satu chunk) supaya aplikasi menampilkannya.
+      if (res.text && onToken) onToken(res.text);
+      return res.text;
+    }
+    // Model memanggil tool: simpan panggilan + hasil ke history (format
+    // OpenAI, supaya jalur Groq tetap bisa memakai history yang sama).
+    const toolCalls = res.functionCalls.map((fc, i) => ({
+      id: `gemini-${Date.now()}-${round}-${i}`,
+      type: 'function',
+      function: { name: fc.name, arguments: JSON.stringify(fc.args || {}) },
+    }));
+    history.push({ role: 'assistant', content: res.text || '', tool_calls: toolCalls });
+    // Simpan thoughtSignature per tool call (untuk di-echo di request
+    // berikut; lihat catatan di atas). Properti sampingan array — tidak
+    // ikut terkirim ke Groq.
+    if (!history._geminiSigs) history._geminiSigs = {};
+    res.functionCalls.forEach((fc, i) => {
+      if (fc.thoughtSignature) history._geminiSigs[toolCalls[i].id] = { sig: fc.thoughtSignature, model };
+    });
+    // Buang entri yang tool call-nya sudah terpotong dari history.
+    {
+      const live = new Set();
+      for (const mm of history) for (const cc of (mm.tool_calls || [])) live.add(cc.id);
+      for (const k of Object.keys(history._geminiSigs)) if (!live.has(k)) delete history._geminiSigs[k];
+    }
+    for (let i = 0; i < res.functionCalls.length; i++) {
+      const fc = res.functionCalls[i];
+      const result = await runToolCall(fc.name, fc.args || {});
+      history.push({ role: 'tool', tool_call_id: toolCalls[i].id, content: result });
+    }
+    if (history.length > 20) history.splice(0, history.length - 20);
+    if (round === 1) break;
+  }
+  // Ronde tool habis (2x) tapi model masih memanggil tool — jawaban akhir
+  // tanpa tool, streaming langsung ke HP seperti biasa.
+  const res = await geminiStream(model, {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: historyToGeminiContents(history, model),
+    generationConfig: geminiGenerationConfig(model),
+  }, onToken);
+  return res.text;
+}
+
+// Jalur chat baru — dipakai runTurn untuk semua turn (teks & suara).
+// Rantai: Gemini utama -> Gemini fallback -> Groq (cadangan terakhir).
+// Kalau token sudah sempat mengalir ke HP, jangan pindah model — jawaban
+// parsial + jawaban baru akan menumpuk di layar aplikasi.
+async function chatMaybeSearch(history, onToken) {
+  let tokensSent = false;
+  const guardedOnToken = (tok) => { tokensSent = true; onToken(tok); };
+  if (GEMINI_API_KEY) {
+    const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter((m, i, a) => m && a.indexOf(m) === i);
+    for (const model of models) {
+      try {
+        const reply = await geminiChatMaybeSearch(history, guardedOnToken, model);
+        activeChatModel = model;
+        return reply;
+      } catch (e) {
+        if (tokensSent) throw e;
+        // 401/403 = key salah / tidak diizinkan — pindah model tidak akan
+        // menolong, langsung lempar. Semua error lain (400, 404, 429, 500,
+        // jaringan, safety filter) -> coba model berikutnya di rantai.
+        if (e.status === 401 || e.status === 403) throw e;
+        console.error(`Gemini ${model} gagal (${e.status || 'tanpa status'}) — coba model berikutnya:`, e.message);
+      }
+    }
+  }
+  if (GROQ_API_KEY) {
+    const reply = await groqChatMaybeSearch(history, guardedOnToken);
+    activeChatModel = GROQ_LLM_MODEL;
+    return reply;
+  }
+  throw new Error('Tidak ada otak LLM yang tersedia: pasang GEMINI_API_KEY atau GROQ_API_KEY di Environment. Ini bukan demo — tidak ada jawaban lokal.');
 }
 
 function piperSpeak(text) {
@@ -523,7 +825,8 @@ function piperSpeak(text) {
   });
 }
 
-/* Satu turn penuh dari teks pengguna: Groq chat (streaming token) -> reply
+/* Satu turn penuh dari teks pengguna: chat (Gemini gratis, fallback Groq;
+   streaming token) -> reply
    -> suara: Google TTS Indonesia (natural, utama) -> Piper WAV (fallback)
    -> flag browser (fallback terakhir). Dipakai turn suara (setelah Whisper)
    dan turn teks — pipeline yang sama, tanpa duplikasi. */
@@ -531,7 +834,7 @@ async function runTurn(ws, history, userText) {
   history.push({ role: 'user', content: userText });
   if (history.length > 20) history.splice(0, history.length - 20);
   ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
-  const reply = await groqChatMaybeSearch(history, (tok) => {
+  const reply = await chatMaybeSearch(history, (tok) => {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
   });
   history.push({ role: 'assistant', content: reply });
@@ -638,7 +941,7 @@ async function googleIdTTS(text) {
 
 wss.on('connection', (ws) => {
   const history = []; // [{role, content}] max 10 turn terakhir
-  ws.send(JSON.stringify({ type: 'ready', model: GROQ_LLM_MODEL }));
+  ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
 
   ws.on('message', async (raw) => {
     // Pesan teks JSON = kontrol; pesan binary = audio.
@@ -655,8 +958,8 @@ wss.on('connection', (ws) => {
           return;
         }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
-          if (!GROQ_API_KEY) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
+          if (!GEMINI_API_KEY && !GROQ_API_KEY) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GEMINI_API_KEY dan GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
             return;
           }
           try {
@@ -671,7 +974,7 @@ wss.on('connection', (ws) => {
       return;
     }
     if (!GROQ_API_KEY) {
-      ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
+      ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GROQ_API_KEY tidak ada (dibutuhkan untuk transkripsi suara/Whisper). Ini bukan demo — tidak ada jawaban lokal.' }));
       return;
     }
     try {
@@ -694,5 +997,5 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Nadia voice backend jalan di port ${PORT} — groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN})`);
+  console.log(`Nadia voice backend jalan di port ${PORT} — gemini: ${Boolean(GEMINI_API_KEY)} (${GEMINI_MODEL} -> ${GEMINI_FALLBACK_MODEL}), groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN})`);
 });
