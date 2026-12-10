@@ -63,7 +63,10 @@ function geminiGenerationConfig(model) {
   const m = String(model || '').match(/gemini-(\d+)/);
   const major = m ? parseInt(m[1], 10) : 99;
   const thinkingConfig = major >= 3 ? { thinkingLevel: 'LOW' } : { thinkingBudget: 0 };
-  return { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig };
+  // maxOutputTokens 2048: thinking (LOW di 3.x) ikut memakan token output;
+  // dengan 1024, thinking + jawaban bisa melebihi batas dan respons
+  // terpotong/kosong (finishReason MAX_TOKENS) — terlihat di log live.
+  return { temperature: 0.7, maxOutputTokens: 2048, thinkingConfig };
 }
 // Model chat yang terakhir berhasil dipakai (untuk /health dan pesan 'ready').
 let activeChatModel = GEMINI_API_KEY ? GEMINI_MODEL : GROQ_LLM_MODEL;
@@ -594,6 +597,17 @@ async function geminiStreamRequest(model, body) {
 // groqChat) dan functionCall. onToken boleh null (ronde tool).
 // Mengembalikan {text, functionCalls:[{name, args}]}. Lempar Error dengan
 // .status (429/404/...) supaya rantai model bisa memutuskan fallback.
+// Parser SSE dibuat toleran (pelajaran dari bug jawaban kosong 2026-12-10):
+//  - pemisah event boleh '\n\n' ATAU '\r\n\r\n' (format asli Google) ATAU
+//    baris 'data:' yang hanya dipisah '\n' tunggal;
+//  - sisa buffer SETELAH stream selesai tetap diproses sebagai event
+//    terakhir — sebelumnya `if (done) break` membuangnya, jadi kalau
+//    seluruh respons datang dalam satu chunk tanpa '\n\n' di akhir,
+//    teksnya hilang total tanpa error;
+//  - flush decoder di akhir (UTF-8 multi-byte yang terbelah antar chunk).
+// Kalau model mengembalikan teks kosong tanpa functionCall (mis. MAX_TOKENS
+// atau safety), LEMPAR error supaya rantai fallback pindah model — jawaban
+// kosong tidak pernah diteruskan ke TTS.
 async function geminiStream(model, body, onToken) {
   const r = await geminiStreamRequest(model, body);
   if (!r.ok) {
@@ -607,36 +621,69 @@ async function geminiStream(model, body, onToken) {
   let buf = '';
   let full = '';
   let blockedReason = '';
+  let finishReason = '';
+  let candCount = 0;
   const functionCalls = [];
+
+  // Parse satu event SSE (string). Satu event bisa berisi beberapa baris
+  // 'data:' (data JSON multi-baris digabung); baris lain diabaikan.
+  const parseEvent = (ev) => {
+    const dataLines = [];
+    for (const raw of ev.split('\n')) {
+      const line = raw.trim();
+      if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    if (!dataLines.length) return;
+    const data = dataLines.join('\n');
+    if (!data || data === '[DONE]') return;
+    let j;
+    try { j = JSON.parse(data); } catch (_) { return; }
+    if (j.error) {
+      const err = new Error(`Gemini gagal (${model}): ${j.error.message || j.error.status || 'stream error'}`);
+      err.status = j.error.code || 0;
+      throw err;
+    }
+    if (j.promptFeedback?.blockReason) blockedReason = j.promptFeedback.blockReason;
+    const cand = j.candidates?.[0];
+    if (!cand) return;
+    candCount++;
+    if (cand.finishReason) finishReason = cand.finishReason;
+    for (const p of (cand.content?.parts || [])) {
+      if (typeof p.text === 'string' && p.text) { full += p.text; if (onToken) onToken(p.text); }
+      if (p.functionCall) functionCalls.push({ name: p.functionCall.name || '', args: p.functionCall.args || {}, thoughtSignature: p.thoughtSignature || null });
+    }
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
+    // Normalisasi CRLF -> LF supaya pemisah '\r\n\r\n' ikut terpecah.
+    buf = buf.replace(/\r\n/g, '\n');
     const events = buf.split('\n\n');
     buf = events.pop();
-    for (const ev of events) {
-      const line = ev.trim();
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === '[DONE]') continue;
-      let j;
-      try { j = JSON.parse(data); } catch (_) { continue; }
-      if (j.error) {
-        const err = new Error(`Gemini gagal (${model}): ${j.error.message || j.error.status || 'stream error'}`);
-        err.status = j.error.code || 0;
-        throw err;
-      }
-      if (j.promptFeedback?.blockReason) blockedReason = j.promptFeedback.blockReason;
-      const cand = j.candidates?.[0];
-      if (!cand) continue;
-      for (const p of (cand.content?.parts || [])) {
-        if (typeof p.text === 'string' && p.text) { full += p.text; if (onToken) onToken(p.text); }
-        if (p.functionCall) functionCalls.push({ name: p.functionCall.name || '', args: p.functionCall.args || {}, thoughtSignature: p.thoughtSignature || null });
-      }
+    for (const ev of events) parseEvent(ev);
+    // Toleransi pemisah '\n' tunggal: baris 'data:' yang lengkap (semua
+    // kecuali baris terakhir, yang mungkin terpotong chunk) diproses
+    // sekarang. Aman karena JSON tidak mengandung newline literal.
+    if (buf.includes('\n')) {
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const ln of lines) parseEvent(ln);
     }
   }
-  if (!full && !functionCalls.length && blockedReason) {
-    throw new Error(`Gemini menolak permintaan (safety filter: ${blockedReason}).`);
+  // Stream selesai: flush decoder + proses sisa buffer sebagai event terakhir.
+  buf += dec.decode();
+  buf = buf.replace(/\r\n/g, '\n');
+  if (buf.trim()) parseEvent(buf);
+
+  // Diagnostik per turn (tanpa isi teks pengguna/jawaban — privasi).
+  console.log(`Gemini ${model}: finishReason=${finishReason || '-'} candidates=${candCount} textLen=${full.length} functionCalls=${functionCalls.length} blocked=${blockedReason || '-'}`);
+  if (!full && !functionCalls.length) {
+    const reason = blockedReason ? `safety filter: ${blockedReason}` : (finishReason ? `finishReason: ${finishReason}` : 'respons kosong tanpa finishReason');
+    const err = new Error(`Gemini ${model} mengembalikan jawaban kosong (${reason}).`);
+    err.status = 0;
+    throw err;
   }
   return { text: full.trim(), functionCalls };
 }
@@ -766,6 +813,13 @@ async function geminiChatMaybeSearch(history, onToken, model) {
     contents: historyToGeminiContents(history, model),
     generationConfig: geminiGenerationConfig(model),
   }, onToken);
+  if (!res.text && res.functionCalls.length) {
+    // Model masih memanggil tool tapi tidak memberi jawaban teks — bukan
+    // jawaban; lempar supaya rantai fallback pindah model.
+    const err = new Error(`Gemini ${model} tidak memberi jawaban teks (masih memanggil tool).`);
+    err.status = 0;
+    throw err;
+  }
   return res.text;
 }
 
@@ -782,6 +836,7 @@ async function chatMaybeSearch(history, onToken) {
       try {
         const reply = await geminiChatMaybeSearch(history, guardedOnToken, model);
         activeChatModel = model;
+        console.log(`[chat] Gemini ${model} menjawab, replyLen=${reply.length}`);
         return reply;
       } catch (e) {
         if (tokensSent) throw e;
@@ -796,6 +851,7 @@ async function chatMaybeSearch(history, onToken) {
   if (GROQ_API_KEY) {
     const reply = await groqChatMaybeSearch(history, guardedOnToken);
     activeChatModel = GROQ_LLM_MODEL;
+    console.log(`[chat] Groq ${GROQ_LLM_MODEL} menjawab (cadangan terakhir), replyLen=${reply.length}`);
     return reply;
   }
   throw new Error('Tidak ada otak LLM yang tersedia: pasang GEMINI_API_KEY atau GROQ_API_KEY di Environment. Ini bukan demo — tidak ada jawaban lokal.');
