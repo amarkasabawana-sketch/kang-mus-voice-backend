@@ -1477,7 +1477,7 @@ async function geminiTTS(text, voiceName) {
   const clean = String(text || '').trim().slice(0, 1000);
   if (!clean) return null;
   for (let round = 0; round < 2; round++) {
-    let saw429 = false;
+    let n429 = 0; // berapa model yang ditolak 429 di ronde ini
     for (const model of GEMINI_TTS_MODELS) {
       try {
         const ctrl = new AbortController();
@@ -1497,7 +1497,7 @@ async function geminiTTS(text, voiceName) {
           // 404/400 (model dihentikan) dan 429 (rate limit) -> coba model
           // berikutnya; kuota bisa berbeda per model, jadi model cadangan
           // kadang berhasil saat model utama ditolak.
-          if (r.status === 404 || r.status === 400 || r.status === 429) { if (r.status === 429) saw429 = true; continue; }
+          if (r.status === 404 || r.status === 400 || r.status === 429) { if (r.status === 429) n429++; continue; }
           return null;
         }
         const j = await r.json();
@@ -1513,9 +1513,16 @@ async function geminiTTS(text, voiceName) {
         return { wav: isWav ? raw : pcmToWav(raw), voice, model };
       } catch (e) { console.error(`Gemini TTS ${model} gagal:`, e.message); return null; }
     }
-    // Semua model ditolak 429 di ronde ini — jeda 8 detik lalu coba sekali
-    // lagi (jendela rate limit bisa bergeser); kalau bukan 429, langsung menyerah.
-    if (round === 0 && saw429) await new Promise((res) => setTimeout(res, 8000));
+    // Fail-fast (kasus 19:11: kedua model 429 di setiap giliran — kuota harian
+    // habis, bukan transient): kalau SEMUA model ditolak 429 di ronde ini,
+    // ronde kedua pasti gagal juga — jangan buang 8 detik + 2 panggilan lagi,
+    // langsung serahkan ke fallback Edge/Google. Retry 8 detik hanya bila
+    // SEBAGIAN model yang 429 (kemungkinan transient per-menit).
+    if (n429 >= GEMINI_TTS_MODELS.length) {
+      console.log('[tts] Kedua model Gemini 429 — tanpa retry, langsung fallback Edge/Google.');
+      break;
+    }
+    if (round === 0 && n429 > 0) await new Promise((res) => setTimeout(res, 8000));
     else break;
   }
   return null;
@@ -1589,7 +1596,12 @@ function liveFinalizeTurn(ws) {
     if (userText) ws.send(JSON.stringify({ type: 'transcript', text: userText }));
     if (modelText) ws.send(JSON.stringify({ type: 'reply', text: modelText }));
   }
-  if (hadActivity) ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+  // Baris ini hanya tercapai kalau sesi masih terbuka (perintah berhenti /
+  // lokal sudah return lebih awal di atas): selalu beri tahu aplikasi bahwa
+  // Nadia kembali MENDENGARKAN — termasuk setelah interupsi tanpa transkrip
+  // (hadActivity false). Dulu, giliran tanpa aktivitas tidak mengirim state
+  // sama sekali, jadi aplikasi diam tanpa status baru setelah interupsi.
+  ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
 }
 
 // Satu pesan dari sesi Live API: audio model, transkrip, tool call,
@@ -1615,7 +1627,14 @@ function handleLiveMessage(ws, msg) {
     // Alat dijalankan lewat runToolCall yang sama dengan jalur lama
     // (Tavily/cuaca/maps); hasilnya dikirim balik sebagai FunctionResponse.
     // Live TIDAK menangani hasil tool otomatis — wajib manual (dokumen
-    // resmi). Kalau sesi keburu diinterupsi, kirimnya bisa gagal — abaikan.
+    // resmi). Penjaga epoch: tool butuh waktu (Tavily bisa >1 detik); kalau
+    // pengguna keburu memotong / sesi keburu diganti selama tool jalan,
+    // FunctionResponse basi itu TIDAK BOLEH dikirim ke giliran baru — sesi
+    // Live menolak respons yang tidak cocok dengan giliran berjalan dan
+    // sesinya macet diam. Jadi catat sesi + waktu pemanggilan, dan lepas
+    // hasilnya kalau sesi sudah berganti atau sudah ada interupsi sesudahnya.
+    const sessionAtCall = L.session;
+    const callAt = Date.now();
     (async () => {
       const responses = [];
       for (const fc of msg.toolCall.functionCalls) {
@@ -1623,6 +1642,10 @@ function handleLiveMessage(ws, msg) {
         const result = await runToolCall(name, fc.args || {});
         console.log(`[live] Tool ${name} selesai (${String(result).length} karakter)`);
         responses.push({ id: fc.id, name, response: { result } });
+      }
+      if (ws._live !== L || L.session !== sessionAtCall || !L.active || L.closedByUser || L.lastInterruptAt >= callAt) {
+        console.log('[live] Hasil tool dilepas — sesi sudah berganti/diinterupsi setelah tool dipanggil');
+        return;
       }
       try {
         const r = L.session && L.session.sendToolResponse({ functionResponses: responses });
@@ -1636,6 +1659,10 @@ function handleLiveMessage(ws, msg) {
   if (sc.interrupted) {
     // Pengguna memotong Nadia: buang audio yang belum diputar di aplikasi,
     // finalisasi giliran dengan transkrip parsial yang sudah terdengar.
+    // Stempel waktu interupsi dipakai penjaga epoch tool di atas: hasil
+    // tool yang masih jalan saat interupsi tiba harus dilepas, bukan
+    // dikirim ke giliran baru.
+    L.lastInterruptAt = Date.now();
     ws.send(JSON.stringify({ type: 'live_interrupt' }));
     console.log('[live] Diinterupsi — playback di-flush, giliran parsial disimpan');
     liveFinalizeTurn(ws);
@@ -1742,6 +1769,8 @@ function startLiveSession(ws) {
     userText: '', modelText: '', speaking: false,
     resumptionHandle: null, reconnects: 0, reconnectTimer: null,
     stableTimer: null, goAway: false, closedByUser: false,
+    lastInterruptAt: 0, // stempel interupsi terakhir (penjaga epoch tool)
+    audioSendFails: 0, // kirim audio gagal beruntun (deteksi sesi mati)
   };
   ws._live = live;
   liveConnect(ws, live);
@@ -1768,6 +1797,46 @@ function stopLiveSession(ws, reason) {
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
   }
   console.log('[live] Sesi Live ditutup (' + (reason || 'user') + ')');
+}
+
+// Restart paksa sesi Live TANPA mematikan saklar di aplikasi: dipakai
+// watchdog aplikasi (sesi diam padahal pengguna sudah bicara) dan saat
+// kirim audio ke sesi gagal berulang (objek sesi mati tapi tampak terbuka).
+// Beda dengan liveOnClose: di sini aplikasi TIDAK diberi live_closed /
+// live_error — ia hanya menerima live_ready lagi dari sesi baru, seolah
+// sesi pulih sendiri. Kalau sambung barunya gagal, liveConnect mengirim
+// live_error seperti biasa (cadangan terakhir: saklar mati, pengguna bisa
+// mengetuk lagi).
+function restartLiveSession(ws, reason) {
+  const L = ws._live;
+  if (!L || L.closedByUser) return;
+  console.error('[live] Restart sesi (' + (reason || 'tidak merespons') + ')');
+  if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
+  if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
+  const s = L.session;
+  L.session = null;
+  L.active = false;
+  L.connecting = false;
+  L.audioSendFails = 0;
+  L.userText = '';
+  L.modelText = '';
+  L.speaking = false;
+  if (s) { try { const r = s.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
+  if (ws.readyState !== 1) { ws._live = null; return; }
+  ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+  L.connecting = true;
+  liveConnect(ws, L);
+}
+
+// Satu kirim audio gagal: hitung; kalau 5x beruntun, objek sesi dianggap
+// mati — restart otomatis. Sukses sekali mereset hitungan.
+function noteLiveAudioSendFail(ws, L) {
+  if (!L || L.closedByUser) return;
+  L.audioSendFails = (L.audioSendFails || 0) + 1;
+  if (L.audioSendFails >= 5) {
+    L.audioSendFails = 0;
+    restartLiveSession(ws, 'kirim audio gagal 5x');
+  }
 }
 
 // Sesi Live putus sendiri (GoAway / timeout diam 120 detik / socket putus):
@@ -1943,6 +2012,9 @@ wss.on('connection', (ws) => {
         // dijawab lewat suara Live (bukan jalur turn-based).
         if (msg.type === 'live_start') { startLiveSession(ws); return; }
         if (msg.type === 'live_stop') { stopLiveSession(ws, 'user'); return; }
+        // live_restart: watchdog aplikasi mendeteksi sesi diam — restart
+        // sesi di tempat (tanpa live_closed), aplikasi tetap di Mode Live.
+        if (msg.type === 'live_restart') { restartLiveSession(ws, 'watchdog aplikasi'); return; }
         if (msg.type === 'live_audio' && typeof msg.data === 'string') {
           const L = ws._live;
           if (L && L.active && L.session) {
@@ -1950,8 +2022,9 @@ wss.on('connection', (ws) => {
             if (d.length > 0 && d.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(d)) {
               try {
                 const r = L.session.sendRealtimeInput({ audio: { data: d, mimeType: 'audio/pcm;rate=16000' } });
-                if (r && r.catch) r.catch(() => {});
-              } catch (_) {}
+                if (r && typeof r.catch === 'function') r.catch(() => { noteLiveAudioSendFail(ws, L); });
+                else L.audioSendFails = 0; // kirim sinkron berhasil
+              } catch (_) { noteLiveAudioSendFail(ws, L); }
             }
           }
           return;
@@ -2032,6 +2105,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     if (ws._live) {
       const L = ws._live;
+      console.log('[live] Koneksi browser putus — sesi Live dibersihkan (aplikasi akan menyambung ulang sendiri saat WS kembali)');
       L.closedByUser = true;
       if (L.reconnectTimer) clearTimeout(L.reconnectTimer);
       ws._live = null;
