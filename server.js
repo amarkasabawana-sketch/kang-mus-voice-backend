@@ -1555,6 +1555,13 @@ function loadLiveSDK() {
 }
 const LIVE_MAX_RECONNECTS = 3;
 const LIVE_RECONNECT_DELAYS = [1000, 2000, 4000];
+// Handle resumption terakhir (per proses, BUKAN per koneksi browser):
+// koneksi browser bisa putus lalu tersambung lagi dengan objek ws BARU —
+// handle yang tersimpan di ws._live ikut hilang, sehingga sesi Live baru
+// tidak pernah bisa resume konteks lama. Simpan di level modul supaya
+// sesi Live baru di koneksi baru tetap bisa resume. Handle berlaku 2 jam
+// (dokumen Google).
+let lastLiveResumptionHandle = null;
 
 // Satu giliran Live selesai (turnComplete, atau interupsi): simpan transkrip
 // teksnya ke sharedHistory (audio TIDAK pernah disimpan), kirim balon teks
@@ -1604,6 +1611,51 @@ function liveFinalizeTurn(ws) {
   ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
 }
 
+// Riwayat percakapan terakhir sebagai konteks untuk sesi Live BARU.
+// Handle resumption Google adalah mekanisme utama (sesi dilanjutkan
+// dengan konteksnya), tapi handle bisa belum ada (belum sempat
+// diterbitkan), kedaluwarsa (2 jam), atau ditolak — jadi sesi baru
+// SELALU diberi transkrip ringkas dari sharedHistory (maks 20 pesan =
+// 10 giliran, sama seperti batas lama) di system instruction-nya,
+// supaya Nadia tidak lupa percakapan sebelumnya setelah putus-sambung.
+// Topik yang diminta dilupakan (mie ayam/kacamata/dll) ikut disaring
+// seperti loadHistory. Hanya teks; audio tidak pernah disimpan.
+function liveHistoryContext() {
+  const turns = persistableHistory(sharedHistory).filter((m) => !mentionsForgottenTopic(m));
+  if (!turns.length) return '';
+  const lines = turns.map((m) => {
+    const t = String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    return (m.role === 'user' ? 'Chandra: ' : 'Nadia: ') + t;
+  });
+  let block = '\n\n[Riwayat percakapan sebelumnya — untuk konteks saja, JANGAN dijawab ulang atau diulangi:]\n' + lines.join('\n');
+  if (block.length > 4000) block = block.slice(0, 4000);
+  return block;
+}
+
+// Simpan giliran Live yang sedang berjalan (parsial) ke sharedHistory.
+// Dipakai saat sesi ditutup/di-restart mendadak — liveFinalizeTurn
+// hanya jalan saat turnComplete/interupsi, jadi tanpa ini ucapan yang
+// sudah masuk tapi belum difinalisasi akan hilang saat putus. Perintah
+// berhenti tidak disimpan (sama seperti liveFinalizeTurn). Idempotent:
+// buffer dikosongkan setelah disimpan, jadi pemanggilan kedua tidak
+// menyimpan ganda.
+function liveSavePartialTurn(ws) {
+  const L = ws._live;
+  if (!L) return;
+  const userText = (L.userText || '').trim();
+  const modelText = (L.modelText || '').trim();
+  L.userText = '';
+  L.modelText = '';
+  L.speaking = false;
+  if (!userText && !modelText) return;
+  if (userText && isStopCommand(userText)) return;
+  if (userText) sharedHistory.push({ role: 'user', content: userText });
+  if (modelText) sharedHistory.push({ role: 'assistant', content: modelText });
+  if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+  saveHistory(sharedHistory);
+  console.log('[live] Giliran parsial disimpan ke histori');
+}
+
 // Satu pesan dari sesi Live API: audio model, transkrip, tool call,
 // interupsi, GoAway, resumption. Transkrip masuk bertahap (incremental):
 // inputTranscription = ucapan pengguna, outputTranscription = ucapan Nadia
@@ -1616,6 +1668,7 @@ function handleLiveMessage(ws, msg) {
   if (msg.setupComplete) { console.log('[live] Setup sesi selesai'); return; }
   if (msg.sessionResumptionUpdate && msg.sessionResumptionUpdate.newHandle) {
     L.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
+    lastLiveResumptionHandle = L.resumptionHandle; // simpan per proses — selamat dari putusnya WS browser
     return;
   }
   if (msg.goAway) {
@@ -1707,7 +1760,10 @@ async function liveConnect(ws, L) {
   }
   const config = {
     responseModalities: ['AUDIO'],
-    systemInstruction: { parts: [{ text: systemPromptNow() }] },
+    // Transkrip riwayat selalu disertakan: sesi baru (awal, restart,
+    // reconnect, atau koneksi browser baru) langsung tahu percakapan
+    // sebelumnya, meski handle resumption tidak ada / tidak berlaku.
+    systemInstruction: { parts: [{ text: systemPromptNow() + liveHistoryContext() }] },
     speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE } }, languageCode: 'id-ID' },
     tools: geminiTools(),
     realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600 } },
@@ -1767,7 +1823,8 @@ function startLiveSession(ws) {
   const live = {
     active: false, connecting: true, session: null,
     userText: '', modelText: '', speaking: false,
-    resumptionHandle: null, reconnects: 0, reconnectTimer: null,
+    resumptionHandle: lastLiveResumptionHandle, // lanjutkan sesi sebelumnya kalau ada (handle disimpan per proses, bukan per koneksi browser)
+    reconnects: 0, reconnectTimer: null,
     stableTimer: null, goAway: false, closedByUser: false,
     lastInterruptAt: 0, // stempel interupsi terakhir (penjaga epoch tool)
     audioSendFails: 0, // kirim audio gagal beruntun (deteksi sesi mati)
@@ -1781,6 +1838,7 @@ function startLiveSession(ws) {
 function stopLiveSession(ws, reason) {
   const L = ws._live;
   if (!L) return;
+  liveSavePartialTurn(ws); // giliran parsial jangan hilang saat sesi ditutup
   L.closedByUser = true;
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
@@ -1811,6 +1869,7 @@ function restartLiveSession(ws, reason) {
   const L = ws._live;
   if (!L || L.closedByUser) return;
   console.error('[live] Restart sesi (' + (reason || 'tidak merespons') + ')');
+  liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
   const s = L.session;
@@ -1846,6 +1905,7 @@ function noteLiveAudioSendFail(ws, L) {
 function liveOnClose(ws, e) {
   const L = ws._live;
   if (!L) return;
+  liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang saat putus
   L.active = false;
   L.connecting = false;
   L.session = null;
@@ -2106,6 +2166,7 @@ wss.on('connection', (ws) => {
     if (ws._live) {
       const L = ws._live;
       console.log('[live] Koneksi browser putus — sesi Live dibersihkan (aplikasi akan menyambung ulang sendiri saat WS kembali)');
+      liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang
       L.closedByUser = true;
       if (L.reconnectTimer) clearTimeout(L.reconnectTimer);
       ws._live = null;
