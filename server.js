@@ -191,11 +191,17 @@ async function groqTranscribe(audioBuffer, mime) {
   // objek dari paket 'form-data' dan mengubahnya jadi teks "[object FormData]"
   // (17 byte) sehingga Groq menolak dengan 400 multipart: NextPart: EOF —
   // inilah kenapa suara selalu gagal sementara mode teks jalan.
-  // response_format 'verbose_json' supaya tiap segmen membawa no_speech_prob:
-  // Whisper sering "menebak" kata (mis. "terima kasih") dari bunyi yang bukan
-  // ucapan — batuk, bunyi pintu, TV. Kalau SEMUA segmen yakin itu bukan ucapan,
-  // kembalikan '' supaya pemanggil menjawab seperti transkrip kosong, bukan
-  // menjawab tebakan itu.
+  // response_format 'verbose_json' supaya tiap segmen membawa no_speech_prob
+  // dan avg_logprob: Whisper sering "menebak" kata (mis. "terima kasih"/
+  // "oke") dari bunyi yang bukan ucapan — batuk, bunyi pintu, benturan
+  // barang dari luar, TV. no_speech_prob saja TIDAK cukup: benturan keras
+  // bisa membuat satu segmen tampak seperti ucapan, dan bunyi singkat bisa
+  // tidak menghasilkan segmen sama sekali. Jadi tolak kalau: tidak ada
+  // segmen ucapan, ATAU semua segmen yakin bukan ucapan, ATAU rata-rata
+  // segmen yakin bukan ucapan, ATAU Whisper sendiri tidak yakin dengan
+  // kata-katanya (avg_logprob rata-rata di bawah -1.0 = tebakan).
+  // Kalau ditolak, kembalikan '' supaya pemanggil menjawab seperti
+  // transkrip kosong, bukan menjawab tebakan itu.
   const form = new FormData();
   form.append('file', new Blob([audioBuffer], { type: mime || 'audio/webm' }), 'audio.webm');
   form.append('model', 'whisper-large-v3');
@@ -210,11 +216,18 @@ async function groqTranscribe(audioBuffer, mime) {
   const j = await r.json();
   const text = (j.text || '').trim();
   const segs = Array.isArray(j.segments) ? j.segments : [];
-  if (text && segs.length > 0) {
-    const probs = segs.map((s) => Number(s.no_speech_prob) || 0);
-    console.log(`[stt] no_speech_prob min=${Math.min(...probs).toFixed(2)} maks=${Math.max(...probs).toFixed(2)} text="${text.slice(0, 40)}"`);
-    if (probs.every((p) => p > 0.6)) {
-      console.log('[stt] Ditolak: bunyi bukan ucapan (batuk/sunyi), tidak dijawab.');
+  if (text) {
+    if (segs.length === 0) {
+      console.log(`[stt] Ditolak: tanpa segmen ucapan, text="${text.slice(0, 40)}"`);
+      return '';
+    }
+    const probs = segs.map((s) => (typeof s.no_speech_prob === 'number' ? s.no_speech_prob : 0.5));
+    const logprobs = segs.map((s) => (typeof s.avg_logprob === 'number' ? s.avg_logprob : 0));
+    const meanProb = probs.reduce((a, b) => a + b, 0) / probs.length;
+    const meanLogprob = logprobs.reduce((a, b) => a + b, 0) / logprobs.length;
+    console.log(`[stt] no_speech_prob min=${Math.min(...probs).toFixed(2)} maks=${Math.max(...probs).toFixed(2)} rata=${meanProb.toFixed(2)} avg_logprob rata=${meanLogprob.toFixed(2)} text="${text.slice(0, 40)}"`);
+    if (probs.every((p) => p > 0.6) || meanProb > 0.5 || meanLogprob < -1.0) {
+      console.log('[stt] Ditolak: bunyi bukan ucapan (batuk/benturan/sunyi), tidak dijawab.');
       return '';
     }
   }
@@ -1060,7 +1073,7 @@ function piperSpeak(text) {
 // tidur — itu perintah musik (ditangani aplikasi), jadi dikecualikan.
 // "stop rekam" / "berhenti rekam" juga BUKAN perintah tidur — itu perintah
 // video (ditangani aplikasi), jadi dikecualikan dengan cara yang sama.
-const STOP_PHRASES = ['stop', 'lanjut nanti', 'berhenti', 'udah dulu', 'istirahat dulu', 'nanti lagi', 'lanjut besok', 'cukup dulu'];
+const STOP_PHRASES = ['stop', 'lanjutkan nanti', 'lanjutkan besok', 'lanjutkan dulu', 'lanjut nanti', 'berhenti', 'udah dulu', 'istirahat dulu', 'nanti lagi', 'lanjut besok', 'cukup dulu'];
 const STOP_RE = new RegExp('^(' + STOP_PHRASES.join('|') + ')\\b', 'i');
 const STOP_MUSIC_RE = /^(stop|berhenti|udah dulu)\s+(musik|lagu|lagunya)\b/i;
 const STOP_VIDEO_RE = /^(stop|berhenti)\s+rekam\b/i;
