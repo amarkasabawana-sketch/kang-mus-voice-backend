@@ -91,6 +91,7 @@ const SYSTEM_PROMPT = [
   'Jangan pernah bertanya balik: JANGAN akhiri jawaban dengan pertanyaan apa pun — tanpa "ada yang bisa dibantu?", "mau saya jelaskan lebih lanjut?", "ada lagi?", "ada yang mau dikerjain?", atau pertanyaan lain apa pun. Akhiri setiap jawaban dengan pernyataan; jawabanmu tidak boleh diakhiri tanda tanya. Jangan minta klarifikasi — langsung jawab saja sebisamu, atau katakan tidak tahu kalau memang tidak tahu.',
   'Konteks tentang Chandra: dia suka jawaban yang sesuai pertanyaannya — lengkap kalau ditanya lengkap, pendek kalau ditanya seadanya — dan semua yang dibuat harus gratis tanpa kartu. Peranmu adalah teman ngobrol umum dan pemberi update terbaru dari internet: bahas topik apa saja yang dia tanyakan, dan jangan membawa-bawa topik lama yang tidak dia tanyakan.',
   'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
+  'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?"), kenali dulu objeknya dari gambar yang dilampirkan, lalu gunakan alat web_search untuk mencari informasi tentang objek itu di internet sebelum menjelaskan — supaya penjelasan berisi info nyata dari internet, bukan sekadar tebakan dari gambar.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, rating, nomor telepon, tempat terdekat, "cari X di Y"), WAJIB gunakan alat maps_place dengan nama tempat + kota/daerahnya, lalu laporkan detailnya: nama, alamat, rating, jam buka, telepon, dan tautan Google Maps-nya. Kalau tidak ditemukan, katakan terus terang — jangan mengarang alamat atau jam buka.',
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
@@ -947,11 +948,23 @@ function geminiTools() {
 // Satu turn chat via satu model Gemini, cerminan groqChatMaybeSearch:
 // maks 2 ronde tool (ronde streaming tanpa onToken — teks ronde tool bukan
 // jawaban akhir), lalu jawaban akhir streaming ke HP seperti biasa.
-async function geminiChatMaybeSearch(history, onToken, model) {
+async function geminiChatMaybeSearch(history, onToken, model, image) {
+  if (image) console.log('[lihat] Gambar dilampirkan ke Gemini (live view/foto).');
+  // Gambar dilampirkan ke contents user TERAKHIR giliran ini (pesan
+  // pengguna yang baru masuk, atau hasil tool di ronde berikutnya) —
+  // history sendiri tidak diubah, jadi gambar tidak pernah tersimpan.
+  const contentsWithImage = () => {
+    const contents = historyToGeminiContents(history, model);
+    if (image) {
+      const last = contents[contents.length - 1];
+      if (last && last.role === 'user') last.parts.push({ inlineData: { mimeType: 'image/jpeg', data: image } });
+    }
+    return contents;
+  };
   for (let round = 0; round < 2; round++) {
     const res = await geminiStream(model, {
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-      contents: historyToGeminiContents(history, model),
+      contents: contentsWithImage(),
       tools: geminiTools(),
       generationConfig: geminiGenerationConfig(model),
     }, null);
@@ -994,7 +1007,7 @@ async function geminiChatMaybeSearch(history, onToken, model) {
   // tanpa tool, streaming langsung ke HP seperti biasa.
   const res = await geminiStream(model, {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: historyToGeminiContents(history, model),
+    contents: contentsWithImage(),
     generationConfig: geminiGenerationConfig(model),
   }, onToken);
   if (!res.text && res.functionCalls.length) {
@@ -1011,14 +1024,14 @@ async function geminiChatMaybeSearch(history, onToken, model) {
 // Rantai: Gemini utama -> Gemini fallback -> Groq (cadangan terakhir).
 // Kalau token sudah sempat mengalir ke HP, jangan pindah model — jawaban
 // parsial + jawaban baru akan menumpuk di layar aplikasi.
-async function chatMaybeSearch(history, onToken) {
+async function chatMaybeSearch(history, onToken, image) {
   let tokensSent = false;
   const guardedOnToken = (tok) => { tokensSent = true; onToken(tok); };
   if (GEMINI_API_KEY) {
     const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter((m, i, a) => m && a.indexOf(m) === i);
     for (const model of models) {
       try {
-        const reply = await geminiChatMaybeSearch(history, guardedOnToken, model);
+        const reply = await geminiChatMaybeSearch(history, guardedOnToken, model, image);
         activeChatModel = model;
         console.log(`[chat] Gemini ${model} menjawab, replyLen=${reply.length}`);
         return reply;
@@ -1033,6 +1046,8 @@ async function chatMaybeSearch(history, onToken) {
     }
   }
   if (GROQ_API_KEY) {
+    // Groq hanya menerima teks — gambar dilepas di sini, jawaban tetap teks.
+    if (image) console.log('[lihat] Gambar dilepas — Groq (cadangan teks saja) tidak menerima gambar.');
     const reply = await groqChatMaybeSearch(history, guardedOnToken);
     activeChatModel = GROQ_LLM_MODEL;
     console.log(`[chat] Groq ${GROQ_LLM_MODEL} menjawab (cadangan terakhir), replyLen=${reply.length}`);
@@ -1073,13 +1088,20 @@ function piperSpeak(text) {
 // tidur — itu perintah musik (ditangani aplikasi), jadi dikecualikan.
 // "stop rekam" / "berhenti rekam" juga BUKAN perintah tidur — itu perintah
 // video (ditangani aplikasi), jadi dikecualikan dengan cara yang sama.
+// "berhenti rekam suara" / "stop rekam suara" juga BUKAN tidur — itu
+// perintah rekam suara (memo), dikecualikan lewat STOP_VIDEO_RE yang sama
+// (cocok dengan "rekam" diikuti word boundary) lalu ditangani handleAudioCommand.
+// "berhenti lihat" / "stop lihat" juga BUKAN tidur — itu perintah berhenti
+// mode lihat live (live video), dikecualikan lewat STOP_LOOK_RE lalu
+// ditangani handleLiveViewCommand.
 const STOP_PHRASES = ['stop', 'lanjutkan nanti', 'lanjutkan besok', 'lanjutkan dulu', 'lanjut nanti', 'berhenti', 'udah dulu', 'istirahat dulu', 'nanti lagi', 'lanjut besok', 'cukup dulu'];
 const STOP_RE = new RegExp('^(' + STOP_PHRASES.join('|') + ')\\b', 'i');
 const STOP_MUSIC_RE = /^(stop|berhenti|udah dulu)\s+(musik|lagu|lagunya)\b/i;
 const STOP_VIDEO_RE = /^(stop|berhenti)\s+rekam\b/i;
+const STOP_LOOK_RE = /^(stop|berhenti)\s+lihat\b/i;
 function isStopCommand(text) {
   const t = String(text || '').trim();
-  if (STOP_MUSIC_RE.test(t) || STOP_VIDEO_RE.test(t)) return false;
+  if (STOP_MUSIC_RE.test(t) || STOP_VIDEO_RE.test(t) || STOP_LOOK_RE.test(t)) return false;
   return STOP_RE.test(t);
 }
 const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
@@ -1169,6 +1191,83 @@ function handleCameraCommand(ws, text) {
   return false;
 }
 
+// Perintah rekam suara (memo, seperti aplikasi perekam bawaan HP): kalau
+// pesan pengguna adalah perintah merekam/menghentikan rekaman suara, server
+// tidak memanggil LLM — langsung minta aplikasi merekam dari mic HP.
+// Dicek di turn teks dan turn suara (setelah transkrip Whisper), setelah cek
+// perintah berhenti + musik dan SEBELUM perintah kamera, sebelum runTurn.
+// URUTAN PENTING: 'berhenti rekam suara' diawali kata berhenti/stop +
+// 'rekam', jadi harus dipisahkan dari perintah berhenti video ('berhenti
+// rekam') SEBELUM sampai ke kamera — kalau tidak, perintah berhenti rekam
+// suara bisa mematikan video, bukan rekaman suara. Hasil rekaman TIDAK
+// diunggah ke server (tersimpan di HP saja, seperti foto/video).
+// Kalimat biasa yang menyebut "suara"/"rekam" tanpa kata perintah
+// (mis. "suara hujan itu menenangkan" atau "rekam jejak") BUKAN perintah
+// — tetap jadi obrolan biasa.
+const AUDIO_RECORD_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:mulai\s+)?rekam\s+suara(?:ku)?[.!?\s]*$/i;
+const AUDIO_STOP_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:berhenti|stop)\s+rekam\s+suara[.!?\s]*$/i;
+function handleAudioCommand(ws, text) {
+  const t = String(text || '').trim();
+  if (AUDIO_RECORD_RE.test(t)) {
+    ws.send(JSON.stringify({ type: 'record_audio', text: 'Siap, merekam suara ya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[rekam] Rekam suara');
+    return true;
+  }
+  if (AUDIO_STOP_RE.test(t)) {
+    ws.send(JSON.stringify({ type: 'stop_record_audio', text: 'Rekaman suara berhenti, ini hasilnya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[rekam] Berhenti rekam suara');
+    return true;
+  }
+  return false;
+}
+
+// Gambar dari aplikasi (frame live / foto): base64 JPEG murni. Terima juga
+// awalan data: URL (dilepas di sini). Batasi ukuran supaya satu gambar besar
+// tidak membebani memori server (frame 640px JPEG ~40-110KB base64; foto
+// 1024px ~100-300KB). Gambar tidak valid diabaikan — frame lama tetap dipakai.
+function cleanImageData(data) {
+  let d = String(data || '').trim();
+  const m = d.match(/^data:image\/[a-zA-Z]+;base64,(.*)$/);
+  if (m) d = m[1];
+  if (!d || d.length > 1000000 || !/^[A-Za-z0-9+/=]+$/.test(d)) return null;
+  return d;
+}
+
+// Mode lihat live (ala Ray-Ban Meta, penjelasan hanya saat ditanya):
+// 'Nadia, lihat ini' -> aplikasi membuka kamera dan mengirim satu frame
+// tiap 3 detik; server menyimpan frame terakhir per koneksi (ws._frame)
+// untuk dilampirkan ke giliran chat berikutnya. 'berhenti lihat' -> berhenti.
+// Dicek di turn teks dan turn suara (setelah transkrip Whisper), setelah cek
+// perintah berhenti + musik + audio dan SEBELUM perintah kamera, sebelum
+// runTurn, supaya tidak membakar kuota chat/TTS. 'berhenti rekam' /
+// 'berhenti rekam suara' TETAP perintah rekam — regex di sini butuh kata
+// 'lihat' setelah berhenti/stop, jadi tidak tertelan.
+// 'berhenti lihat' dikecualikan dari perintah tidur lewat STOP_LOOK_RE.
+const LIVE_START_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:mulai\s+)?lihat(?:\s+ini)?[.!?\s]*$/i;
+const LIVE_STOP_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:berhenti|stop)\s+lihat[.!?\s]*$/i;
+function handleLiveViewCommand(ws, text) {
+  const t = String(text || '').trim();
+  if (LIVE_START_RE.test(t)) {
+    ws._liveView = true;
+    ws.send(JSON.stringify({ type: 'start_live_view', text: 'Siap, saya lihat ya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[lihat] Mulai lihat');
+    return true;
+  }
+  if (LIVE_STOP_RE.test(t)) {
+    ws._liveView = false;
+    ws._frame = null;
+    ws._frameFresh = false;
+    ws.send(JSON.stringify({ type: 'stop_live_view', text: 'Baik, saya berhenti melihat.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[lihat] Berhenti lihat');
+    return true;
+  }
+  return false;
+}
+
 /* Satu turn penuh dari teks pengguna: chat (Gemini gratis, fallback Groq;
    streaming token) -> reply
    -> suara: Google TTS Indonesia (natural, utama) -> Piper WAV (fallback)
@@ -1178,34 +1277,61 @@ async function runTurn(ws, history, userText) {
   history.push({ role: 'user', content: userText });
   if (history.length > 20) history.splice(0, history.length - 20);
   ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+  // Gambar giliran ini — HANYA untuk request LLM kali ini, TIDAK pernah
+  // masuk histori (histori tetap teks saja, seperti tool rounds yang
+  // dikecualikan dari penyimpanan): foto segar didahulukan (niat eksplisit
+  // "apa yang ada di foto ini?"), lalu frame live view terakhir. Foto segar
+  // dikonsumsi sekali supaya pertanyaan biasa berikutnya tidak ikut membawa
+  // foto lama; frame live tetap dipakai selama live view aktif.
+  let image = null;
+  if (ws._frameFresh && ws._frame) {
+    image = ws._frame;
+    ws._frameFresh = false;
+    if (!ws._liveView) ws._frame = null;
+  } else if (ws._liveView && ws._frame) {
+    image = ws._frame;
+  }
   const reply = await chatMaybeSearch(history, (tok) => {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
-  });
+  }, image);
   history.push({ role: 'assistant', content: reply });
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
   ws.send(JSON.stringify({ type: 'reply', text: reply }));
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-  // Rantai suara: Gemini TTS Kore (perempuan natural, utama — pilihan Chandra
-  // 2026-12-10) -> Edge GadisNeural (perempuan, natural) -> Google TTS id
-  // (perempuan, natural) -> Piper WAV (laki-laki, robotik; tidak ada di serv00)
-  // -> suara browser. Kalau satu gagal, lanjut ke berikutnya — aplikasi tidak
-  // pernah diam (kuota Gemini TTS habis pun Nadia tetap bersuara lewat Edge).
-  const gtts = await geminiTTS(reply);
-  if (gtts) {
-    ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: gtts.wav.toString('base64') }));
-  } else {
-    let mp3 = await edgeNadiaTTS(reply);
-    if (!mp3) { try { mp3 = await googleIdTTS(reply); } catch (e) { console.error('Google TTS gagal:', e.message); } }
+  // Rantai suara per bagian (chunking — perbaikan kasus "soroti"): jawaban
+  // panjang dipecah jadi beberapa bagian ≤1000 karakter (splitReplyChunks),
+  // tiap bagian disintesis terpisah dengan suara Kore lalu dikirim berurutan
+  // — aplikasi memutarnya berurutan lewat antrean audio, jadi jawaban
+  // dibacakan sampai habis. Tiap bagian memakai rantai cadangan yang sama
+  // seperti sebelumnya (Gemini Kore -> Edge GadisNeural -> Google TTS id ->
+  // Piper WAV -> suara browser), jadi satu bagian yang gagal di Gemini tetap
+  // dibacakan lewat Edge tanpa mengganggu bagian lain. Jawaban pendek
+  // (≤1000 karakter) tetap 1 bagian = 1 panggilan TTS, seperti sebelumnya.
+  const chunks = splitReplyChunks(reply);
+  for (let i = 0; i < chunks.length; i++) {
+    const part = chunks[i];
+    const tag = `TTS bagian ${i + 1}/${chunks.length}`;
+    const gtts = await geminiTTS(part);
+    if (gtts) {
+      ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: gtts.wav.toString('base64') }));
+      console.log(`${tag}: Gemini ${gtts.model} (${gtts.voice}) ${gtts.wav.length} byte`);
+      continue;
+    }
+    let mp3 = await edgeNadiaTTS(part);
+    if (!mp3) { try { mp3 = await googleIdTTS(part); } catch (e) { console.error('Google TTS gagal:', e.message); } }
     if (mp3) {
       ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
-    } else {
-      const wav = await piperSpeak(reply);
-      if (wav) {
-        ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
-      } else {
-        ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: reply }));
-      }
+      console.log(`${tag}: Edge/Google ${mp3.length} byte`);
+      continue;
     }
+    const wav = await piperSpeak(part);
+    if (wav) {
+      ws.send(JSON.stringify({ type: 'audio', format: 'wav', base64: wav.toString('base64') }));
+      console.log(`${tag}: Piper ${wav.length} byte`);
+      continue;
+    }
+    ws.send(JSON.stringify({ type: 'audio', format: 'browser', text: part }));
+    console.log(`${tag}: browser`);
   }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
 }
@@ -1236,6 +1362,47 @@ function pcmToWav(pcm, sampleRate = 24000) {
   header.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([header, pcm]);
 }
+// Pecah jawaban panjang jadi beberapa bagian ≤1000 karakter untuk TTS.
+// Gemini TTS memotong teks jadi 1000 karakter pertama (kasus "soroti":
+// jawaban >1000 karakter hanya dibacakan awalnya, sementara balon teks
+// menampilkan jawaban lengkap). Pecah pada batas kalimat dulu, lalu pada
+// batas kata — JANGAN pernah memotong di tengah kata. Potongan 1000 karakter
+// di dalam geminiTTS tetap dipertahankan sebagai pengaman (teks yang masuk
+// ke sana sekarang sudah ≤1000 karakter).
+function splitReplyChunks(text, maxLen = 1000) {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const sentences = clean.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [clean];
+  const chunks = [];
+  let cur = '';
+  const flush = () => { if (cur) { chunks.push(cur); cur = ''; } };
+  const pushWords = (piece) => {
+    for (const w of piece.split(/\s+/)) {
+      if (!w) continue;
+      // Satu kata yang sendiri melebihi batas (mis. URL sangat panjang):
+      // tidak ada batas kata yang bisa dipakai — potong kata itu sendiri
+      // supaya tiap bagian tetap ≤ maxLen.
+      if (w.length > maxLen) {
+        flush();
+        for (let s = 0; s < w.length; s += maxLen) chunks.push(w.slice(s, s + maxLen));
+        continue;
+      }
+      if ((cur + ' ' + w).trim().length <= maxLen) cur = (cur + ' ' + w).trim();
+      else { flush(); cur = w; }
+    }
+  };
+  for (const s of sentences) {
+    const piece = s.trim();
+    if (!piece) continue;
+    if ((cur + ' ' + piece).trim().length <= maxLen) { cur = (cur + ' ' + piece).trim(); continue; }
+    flush();
+    if (piece.length <= maxLen) cur = piece; else pushWords(piece);
+  }
+  flush();
+  return chunks.length ? chunks : [clean.slice(0, maxLen)];
+}
+
 async function geminiTTS(text, voiceName) {
   if (!GEMINI_API_KEY) return null;
   const voice = GEMINI_TTS_VOICES.includes(voiceName) ? voiceName : GEMINI_TTS_VOICE;
@@ -1385,6 +1552,27 @@ wss.on('connection', (ws) => {
           ws._loc = { lat: msg.lat, lon: msg.lon };
           return;
         }
+        // Frame live view terakhir (hanya memori koneksi, tidak disimpan)
+        // dan foto segar (untuk satu giliran saja) dari aplikasi.
+        if (msg.type === 'frame' && typeof msg.data === 'string') {
+          const img = cleanImageData(msg.data);
+          if (img) ws._frame = img;
+          return;
+        }
+        if (msg.type === 'photo' && typeof msg.data === 'string') {
+          const img = cleanImageData(msg.data);
+          if (img) { ws._frame = img; ws._frameFresh = true; }
+          return;
+        }
+        // Aplikasi menutup panel kamera saat live view aktif: bersihkan
+        // status live di server supaya pertanyaan berikutnya tidak memakai
+        // frame lama yang sudah tidak ada kameranya.
+        if (msg.type === 'live_off') {
+          ws._liveView = false;
+          ws._frame = null;
+          ws._frameFresh = false;
+          return;
+        }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           const text = msg.text.trim();
           if (isStopCommand(text)) {
@@ -1394,6 +1582,8 @@ wss.on('connection', (ws) => {
             return;
           }
           if (handleMusicCommand(ws, text)) return;
+          if (handleAudioCommand(ws, text)) return;
+          if (handleLiveViewCommand(ws, text)) return;
           if (handleCameraCommand(ws, text)) return;
           if (!GEMINI_API_KEY && !GROQ_API_KEY) {
             ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GEMINI_API_KEY dan GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
@@ -1429,6 +1619,8 @@ wss.on('connection', (ws) => {
         return;
       }
       if (handleMusicCommand(ws, text)) return;
+      if (handleAudioCommand(ws, text)) return;
+      if (handleLiveViewCommand(ws, text)) return;
       if (handleCameraCommand(ws, text)) return;
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
       // supaya Nadia menjawab arah dari posisi pengguna saat ini.
