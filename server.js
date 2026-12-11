@@ -1078,14 +1078,27 @@ const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
 // dan sebelum runTurn, supaya tidak membakar kuota chat/TTS.
 // "stop musik" / "berhenti musik" BUKAN perintah buka musik — itu jatuh
 // ke chat biasa (Nadia menjelaskan cara mematikan musiknya).
+// "buka musik" / "buka lagu [genre] [di youtube|spotify]" juga perintah
+// musik — "buka" saja tanpa kata musik/lagu BUKAN perintah musik
+// ("buka kamera" tetap kamera).
 const MUSIC_RE = /^\s*(?:nadia[,\s]*)?(?:putar|putarkan|mainkan|play)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+const MUSIC_OPEN_RE = /^\s*(?:nadia[,\s]*)?buka\s+(?:musik|lagu)\b(.*)$/i;
+const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 function parseMusicCommand(text) {
-  const m = MUSIC_RE.exec(String(text || ''));
-  if (!m) return null;
-  let query = (m[1] || '').trim();
-  query = query.replace(/^(lagu|musik)\s+/i, '');
+  const s = String(text || '');
+  let query, rawPlatform;
+  const m = MUSIC_RE.exec(s);
+  if (m) {
+    query = (m[1] || '').trim().replace(/^(lagu|musik)\s+/i, '');
+    rawPlatform = (m[2] || '').toLowerCase();
+  } else {
+    const o = MUSIC_OPEN_RE.exec(s);
+    if (!o) return null;
+    const t = MUSIC_TAIL_RE.exec(o[1] || '');
+    query = (t && t[1] ? t[1] : '').trim();
+    rawPlatform = (t && t[2] ? t[2] : '').toLowerCase();
+  }
   if (!query || /^(lagu|musik)$/i.test(query)) query = 'musik';
-  const rawPlatform = (m[2] || '').toLowerCase();
   const isSpotify = rawPlatform === 'spotify' || rawPlatform === 'sp';
   const platform = isSpotify ? 'spotify' : 'youtube';
   const platformName = isSpotify ? 'Spotify' : 'YouTube';
