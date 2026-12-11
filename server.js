@@ -23,6 +23,9 @@
 //   GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite   (opsional; 500 RPD)
 //   GROQ_API_KEY=gsk_...      (STT Whisper + otak cadangan)
 //   GROQ_LLM_MODEL=openai/gpt-oss-20b   (opsional; llama-3.1-8b-instant sudah tidak tersedia untuk akun gratis sejak Nov 2026 — Groq mengembalikannya 404 model_not_found)
+// Mode Live (opsional): GEMINI_LIVE_MODEL=gemini-4-live, GEMINI_LIVE_VOICE=Kore.
+//   Butuh paket npm @google/genai (lihat package.json) — tanpa paket itu,
+//   Mode Live menolak dengan pesan jelas dan jalur turn-based tetap jalan.
 //   PORT (diisi platform otomatis)
 // Piper: binary + model diunduh saat build (lihat render.yaml / build.sh).
 //   PIPER_BIN=/opt/piper/piper  PIPER_MODEL=/opt/piper/id_ID-news_tts-medium.onnx
@@ -56,6 +59,12 @@ const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-f
 // Model TTS utama + cadangan (model preview bisa dihentikan Google sewaktu-waktu).
 const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE || 'Kore';
 const GEMINI_TTS_MODELS = [process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'].filter((m, i, a) => m && a.indexOf(m) === i);
+// Mode suara realtime Gemini Live (bagian Live di bawah): satu sesi
+// WebSocket audio <-> audio (model gemini-4-live, suara Kore), gratis tanpa
+// kartu dengan API key AI Studio yang sama. Jalur turn-based lama (Whisper
+// -> chat -> TTS MP3) TETAP ADA sebagai cadangan — Live hanya menambah.
+const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'gemini-4-live';
+const GEMINI_LIVE_VOICE = process.env.GEMINI_LIVE_VOICE || GEMINI_TTS_VOICE;
 // Config thinking PER KELUARGA MODEL (dokumen resmi Google, Generate Content API):
 //  - Gemini 2.5 ke bawah: thinkingBudget (token) — 0 = thinking dimatikan.
 //  - Gemini 3 ke atas: thinkingLevel — 'LOW' (cepat, latensi rendah; cocok
@@ -196,6 +205,9 @@ app.get('/health', (req, res) => {
     piperConfigured: Boolean(PIPER_BIN && PIPER_MODEL && fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)),
     model: activeChatModel,
     search: true,
+    live: Boolean(GEMINI_API_KEY) && Boolean(loadLiveSDK()),
+    liveModel: GEMINI_LIVE_MODEL,
+    liveVoice: GEMINI_LIVE_VOICE,
     maps: true,
     mapsGoogle: Boolean(process.env.SERPER_API_KEY),
   });
@@ -1509,6 +1521,301 @@ async function geminiTTS(text, voiceName) {
   return null;
 }
 
+// ==================== Mode Live — suara realtime Gemini Live ====================
+// Satu sesi WebSocket audio <-> audio ke model gemini-4-live (rilis 2 Des
+// 2026; model Live 2.5/2.0 sudah pensiun): mic HP (PCM 16 kHz) masuk,
+// suara Nadia (PCM 24 kHz, suara Kore) mengalir keluar, tanpa STT/TTS
+// terpisah. Server VAD + barge-in bawaan: pengguna bisa memotong Nadia
+// di tengah bicara (serverContent.interrupted -> aplikasi flush playback).
+// Jalur turn-based lama (Whisper -> chat -> TTS MP3) TIDAK DIUBAH dan tetap
+// jadi cadangan — Live hanya menambah, bukan mengganti.
+// SDK: @google/genai (tambah ke package.json: "@google/genai": "^3.9.0";
+// butuh >= 3.2.0 + apiVersion 'v1beta'). SDK dimuat MALAS (lazy) supaya
+// server tetap jalan tanpa paket itu (Live lalu menolak dengan pesan jelas)
+// dan supaya harness bisa menyuntikkan SDK mock lewat global.
+// Alat yang sama dengan jalur lama dipakai sebagai function call Live
+// (web_search Tavily, cuaca Open-Meteo, maps_place/maps_route — fungsi
+// sendiri, karena Maps grounding TIDAK didukung di Live).
+// Batas sesi (dokumen resmi Google): koneksi ~10 menit (GoAway +
+// resumption), sesi audio ~15 menit (contextWindowCompression), diam 120
+// detik menutup sesi (1008). Server menyambung ulang otomatis (maks 3x,
+// backoff 1/2/4 detik) lalu kembali ke mode biasa.
+function loadLiveSDK() {
+  // Seam uji: harness (run-server.cjs) menyuntikkan SDK mock ke sini
+  // supaya tes tidak memanggil API Google asli.
+  if (global.__NADIA_LIVE_SDK) return global.__NADIA_LIVE_SDK;
+  try { return require('@google/genai'); } catch (_) { return null; }
+}
+const LIVE_MAX_RECONNECTS = 3;
+const LIVE_RECONNECT_DELAYS = [1000, 2000, 4000];
+
+// Satu giliran Live selesai (turnComplete, atau interupsi): simpan transkrip
+// teksnya ke sharedHistory (audio TIDAK pernah disimpan), kirim balon teks
+// ke aplikasi, kembali ke LISTENING. Perintah lokal (stop/musik/kamera/
+// rekam/lihat) yang diucapkan di mode Live tetap ditangani server seperti
+// turn biasa — lalu sesi Live ditutup supaya aplikasi kembali ke kontrol
+// turn-based (perintah itu membuka tab/panel/rekaman yang tidak jalan
+// bersamaan dengan Live). Perintah berhenti TIDAK masuk histori, sama
+// seperti jalur turn-based.
+function liveFinalizeTurn(ws) {
+  const L = ws._live;
+  if (!L) return;
+  const userText = (L.userText || '').trim();
+  const modelText = (L.modelText || '').trim();
+  const hadActivity = L.speaking || userText || modelText;
+  L.userText = '';
+  L.modelText = '';
+  L.speaking = false;
+  if (userText) {
+    if (isStopCommand(userText)) {
+      ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
+      ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+      console.log('[live] Perintah berhenti (Live):', userText.slice(0, 40));
+      stopLiveSession(ws, 'sleep');
+      return;
+    }
+    if (handleMusicCommand(ws, userText) || handleAudioCommand(ws, userText) ||
+        handleLiveViewCommand(ws, userText) || handleCameraCommand(ws, userText)) {
+      console.log('[live] Perintah lokal di Live, sesi ditutup:', userText.slice(0, 40));
+      stopLiveSession(ws, 'command');
+      return;
+    }
+  }
+  if (userText || modelText) {
+    if (userText) sharedHistory.push({ role: 'user', content: userText });
+    if (modelText) sharedHistory.push({ role: 'assistant', content: modelText });
+    if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+    saveHistory(sharedHistory);
+    if (userText) ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+    if (modelText) ws.send(JSON.stringify({ type: 'reply', text: modelText }));
+  }
+  if (hadActivity) ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+}
+
+// Satu pesan dari sesi Live API: audio model, transkrip, tool call,
+// interupsi, GoAway, resumption. Transkrip masuk bertahap (incremental):
+// inputTranscription = ucapan pengguna, outputTranscription = ucapan Nadia
+// (dikirim juga sebagai 'token' supaya balonnya mengalir seperti biasa).
+// Untuk modality AUDIO, bagian modelTurn berisi inlineData (audio); bagian
+// teks di sana tidak diharapkan — kalau ada, tetap diteruskan sebagai token.
+function handleLiveMessage(ws, msg) {
+  const L = ws._live;
+  if (!L || !msg || typeof msg !== 'object') return;
+  if (msg.setupComplete) { console.log('[live] Setup sesi selesai'); return; }
+  if (msg.sessionResumptionUpdate && msg.sessionResumptionUpdate.newHandle) {
+    L.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
+    return;
+  }
+  if (msg.goAway) {
+    console.log('[live] GoAway, sisa waktu:', msg.goAway.timeLeft || '-');
+    L.goAway = true; // sesi akan ditutup server; onclose menyambung ulang
+    return;
+  }
+  if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
+    // Alat dijalankan lewat runToolCall yang sama dengan jalur lama
+    // (Tavily/cuaca/maps); hasilnya dikirim balik sebagai FunctionResponse.
+    // Live TIDAK menangani hasil tool otomatis — wajib manual (dokumen
+    // resmi). Kalau sesi keburu diinterupsi, kirimnya bisa gagal — abaikan.
+    (async () => {
+      const responses = [];
+      for (const fc of msg.toolCall.functionCalls) {
+        const name = _normToolName(fc.name);
+        const result = await runToolCall(name, fc.args || {});
+        console.log(`[live] Tool ${name} selesai (${String(result).length} karakter)`);
+        responses.push({ id: fc.id, name, response: { result } });
+      }
+      try {
+        const r = L.session && L.session.sendToolResponse({ functionResponses: responses });
+        if (r && r.catch) r.catch(() => {});
+      } catch (_) {}
+    })();
+    return;
+  }
+  const sc = msg.serverContent;
+  if (!sc) return;
+  if (sc.interrupted) {
+    // Pengguna memotong Nadia: buang audio yang belum diputar di aplikasi,
+    // finalisasi giliran dengan transkrip parsial yang sudah terdengar.
+    ws.send(JSON.stringify({ type: 'live_interrupt' }));
+    console.log('[live] Diinterupsi — playback di-flush, giliran parsial disimpan');
+    liveFinalizeTurn(ws);
+    return;
+  }
+  if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
+    for (const part of sc.modelTurn.parts) {
+      if (part.inlineData && part.inlineData.data) {
+        if (!L.speaking) {
+          L.speaking = true;
+          ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
+        }
+        ws.send(JSON.stringify({ type: 'live_audio', base64: part.inlineData.data }));
+      }
+      if (typeof part.text === 'string' && part.text) {
+        L.modelText += part.text;
+        ws.send(JSON.stringify({ type: 'token', text: part.text }));
+      }
+    }
+  }
+  if (sc.inputTranscription && typeof sc.inputTranscription.text === 'string') {
+    L.userText += sc.inputTranscription.text;
+  }
+  if (sc.outputTranscription && typeof sc.outputTranscription.text === 'string') {
+    const t = sc.outputTranscription.text;
+    L.modelText += t;
+    ws.send(JSON.stringify({ type: 'token', text: t }));
+  }
+  if (sc.turnComplete) liveFinalizeTurn(ws);
+}
+
+// Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
+// dipertahankan antar reconnect supaya handle resumption + hitungan
+// reconnect tidak hilang.
+async function liveConnect(ws, L) {
+  const sdk = loadLiveSDK();
+  if (!sdk || !sdk.GoogleGenAI) {
+    ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live belum bisa dipakai: paket @google/genai belum terpasang di server (tambah ke package.json lalu deploy).' }));
+    console.error('[live] SDK @google/genai tidak ditemukan — Live dinonaktifkan.');
+    ws._live = null;
+    return;
+  }
+  const config = {
+    responseModalities: ['AUDIO'],
+    systemInstruction: { parts: [{ text: systemPromptNow() }] },
+    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE } }, languageCode: 'id-ID' },
+    tools: geminiTools(),
+    realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600 } },
+    inputAudioTranscription: {},
+    outputAudioTranscription: {},
+    contextWindowCompression: { slidingWindow: {} },
+    sessionResumption: L.resumptionHandle ? { handle: L.resumptionHandle } : {},
+  };
+  const markOpen = () => {
+    if (!ws._live || ws._live !== L || L.active) return;
+    L.active = true;
+    L.connecting = false;
+    ws.send(JSON.stringify({ type: 'live_ready', model: GEMINI_LIVE_MODEL, voice: GEMINI_LIVE_VOICE }));
+    ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+    console.log(`[live] Sesi Live terbuka (${GEMINI_LIVE_MODEL}, suara ${GEMINI_LIVE_VOICE})`);
+    // Sesi yang bertahan 30 detik dianggap stabil: anggaran reconnect
+    // direset supaya putus sesekali dalam pemakaian panjang tidak
+    // menghabiskan jatah 3x reconnect beruntun. (Jangan reset di sini
+    // tanpa timer — reset langsung membuat reconnect tak pernah habis
+    // dan server reconnect selamanya.)
+    if (L.stableTimer) clearTimeout(L.stableTimer);
+    L.stableTimer = setTimeout(() => { L.reconnects = 0; }, 30000);
+  };
+  try {
+    const ai = new sdk.GoogleGenAI({ apiKey: GEMINI_API_KEY, httpOptions: { apiVersion: 'v1beta' } });
+    const session = await ai.live.connect({
+      model: GEMINI_LIVE_MODEL,
+      config,
+      callbacks: {
+        onopen: markOpen,
+        onmessage: (m) => handleLiveMessage(ws, m),
+        onerror: (e) => { console.error('[live] Error sesi:', (e && e.message) || e); },
+        onclose: (e) => liveOnClose(ws, e),
+      },
+    });
+    L.session = session;
+    markOpen(); // SDK bisa resolve tanpa onopen terpisah
+  } catch (e) {
+    L.connecting = false;
+    console.error('[live] Gagal membuka sesi Live:', e.message);
+    ws._live = null;
+    const msg = /429|quota|overloaded|resource_exhausted/i.test(String(e.message || ''))
+      ? 'Mode Live sedang sibuk/kuota habis — coba lagi sebentar lagi, atau pakai mode bicara biasa.'
+      : 'Mode Live gagal dimulai: ' + String(e.message || e).slice(0, 200);
+    ws.send(JSON.stringify({ type: 'live_error', message: msg }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  }
+}
+
+function startLiveSession(ws) {
+  const L = ws._live;
+  if (L && (L.active || L.connecting)) return; // sudah jalan / sedang nyambung (termasuk reconnect tertunda)
+  if (!GEMINI_API_KEY) {
+    ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live butuh GEMINI_API_KEY — belum dikonfigurasi di server.' }));
+    return;
+  }
+  const live = {
+    active: false, connecting: true, session: null,
+    userText: '', modelText: '', speaking: false,
+    resumptionHandle: null, reconnects: 0, reconnectTimer: null,
+    stableTimer: null, goAway: false, closedByUser: false,
+  };
+  ws._live = live;
+  liveConnect(ws, live);
+}
+
+// Sesi Live ditutup (oleh pengguna, perintah lokal, atau setelah 3x gagal
+// reconnect): hentikan timer, tutup sesi SDK, beri tahu aplikasi.
+function stopLiveSession(ws, reason) {
+  const L = ws._live;
+  if (!L) return;
+  L.closedByUser = true;
+  if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
+  if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
+  const s = L.session;
+  L.session = null;
+  L.active = false;
+  L.connecting = false;
+  ws._live = null;
+  if (s) {
+    try { const r = s.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {}
+  }
+  if (ws.readyState === 1) {
+    ws.send(JSON.stringify({ type: 'live_closed', reason: reason || 'user' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  }
+  console.log('[live] Sesi Live ditutup (' + (reason || 'user') + ')');
+}
+
+// Sesi Live putus sendiri (GoAway / timeout diam 120 detik / socket putus):
+// sambung ulang otomatis selama mode Live masih diinginkan, maks 3x dengan
+// jeda naik (1/2/4 detik) + handle resumption kalau ada (konteks pulih).
+// Kalau sudah 3x gagal, kembali ke mode biasa dengan pesan jelas.
+function liveOnClose(ws, e) {
+  const L = ws._live;
+  if (!L) return;
+  L.active = false;
+  L.connecting = false;
+  L.session = null;
+  if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
+  if (L.closedByUser) { ws._live = null; return; } // sudah ditutup sengaja
+  if (ws.readyState !== 1) { ws._live = null; return; } // koneksi browser sudah putus
+  // GoAway = penutupan TERENCANA (batas ~10 menit per koneksi, dokumen
+  // resmi): sambung ulang tanpa memakan anggaran reconnect.
+  if (L.goAway) {
+    L.goAway = false;
+    L.reconnects = 0;
+    console.log('[live] GoAway — sambung ulang sesi (terencana)');
+    ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+    L.reconnectTimer = setTimeout(() => {
+      if (!ws._live || ws._live !== L || L.closedByUser) return;
+      L.connecting = true;
+      liveConnect(ws, L);
+    }, 500);
+    return;
+  }
+  if (L.reconnects < LIVE_MAX_RECONNECTS) {
+    const delay = LIVE_RECONNECT_DELAYS[L.reconnects] || 4000;
+    L.reconnects++;
+    console.log(`[live] Sesi putus (${(e && e.code) || 'tanpa kode'}) — sambung ulang #${L.reconnects} dalam ${delay} ms`);
+    ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+    L.reconnectTimer = setTimeout(() => {
+      if (!ws._live || ws._live !== L || L.closedByUser) return;
+      L.connecting = true;
+      liveConnect(ws, L);
+    }, delay);
+    return;
+  }
+  console.error('[live] Sesi putus 3x — kembali ke mode biasa.');
+  ws._live = null;
+  ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live terputus (sesi berakhir). Kembali ke mode bicara biasa — ketuk lagi saklar Mode Live untuk mencoba.' }));
+  ws.send(JSON.stringify({ type: 'live_closed', reason: 'dropped' }));
+  ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+}
+
 // Microsoft Edge TTS id-ID-GadisNeural — Nadia, perempuan, natural, tanpa key/kartu.
 // Kecepatan +20% (pilihan Chandra 2026-12-04: "yang ini" untuk sampel cepat 20%) —
 // suara lebih cepat dan audionya lebih pendek sehingga jeda sebelum bicara lebih singkat.
@@ -1629,6 +1936,38 @@ wss.on('connection', (ws) => {
           ws._frameFresh = false;
           return;
         }
+        // --- Mode Live (suara realtime Gemini Live) ---
+        // live_start: buka sesi Live (model gemini-4-live, suara Kore).
+        // live_stop: tutup sesi. live_audio: PCM 16 kHz dari mic HP
+        // (base64) diteruskan ke sesi Live. live_text: pesan ketik yang
+        // dijawab lewat suara Live (bukan jalur turn-based).
+        if (msg.type === 'live_start') { startLiveSession(ws); return; }
+        if (msg.type === 'live_stop') { stopLiveSession(ws, 'user'); return; }
+        if (msg.type === 'live_audio' && typeof msg.data === 'string') {
+          const L = ws._live;
+          if (L && L.active && L.session) {
+            const d = msg.data;
+            if (d.length > 0 && d.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(d)) {
+              try {
+                const r = L.session.sendRealtimeInput({ audio: { data: d, mimeType: 'audio/pcm;rate=16000' } });
+                if (r && r.catch) r.catch(() => {});
+              } catch (_) {}
+            }
+          }
+          return;
+        }
+        if (msg.type === 'live_text' && typeof msg.text === 'string' && msg.text.trim()) {
+          const L = ws._live;
+          if (L && L.active && L.session) {
+            const text = msg.text.trim();
+            L.userText = text; // masuk histori saat turnComplete
+            try {
+              const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }] });
+              if (r && r.catch) r.catch(() => {});
+            } catch (_) {}
+          }
+          return;
+        }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           const text = msg.text.trim();
           if (isStopCommand(text)) {
@@ -1687,8 +2026,20 @@ wss.on('connection', (ws) => {
       ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     }
   });
+
+  // Browser putus: tutup sesi Live-nya (tanpa kirim apa pun — socket mati),
+  // batalkan reconnect yang tertunda supaya tidak nyambung ke mana-mana.
+  ws.on('close', () => {
+    if (ws._live) {
+      const L = ws._live;
+      L.closedByUser = true;
+      if (L.reconnectTimer) clearTimeout(L.reconnectTimer);
+      ws._live = null;
+      if (L.session) { try { const r = L.session.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
+    }
+  });
 });
 
 server.listen(PORT, () => {
-  console.log(`Nadia voice backend jalan di port ${PORT} — gemini: ${Boolean(GEMINI_API_KEY)} (${GEMINI_MODEL} -> ${GEMINI_FALLBACK_MODEL}), groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN})`);
+  console.log(`Nadia voice backend jalan di port ${PORT} — gemini: ${Boolean(GEMINI_API_KEY)} (${GEMINI_MODEL} -> ${GEMINI_FALLBACK_MODEL}), groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN}), live: ${GEMINI_LIVE_MODEL}/${GEMINI_LIVE_VOICE} (sdk: ${Boolean(loadLiveSDK()) ? 'ya' : 'tidak'})`);
 });
