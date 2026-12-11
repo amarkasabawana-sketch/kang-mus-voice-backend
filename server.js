@@ -191,11 +191,16 @@ async function groqTranscribe(audioBuffer, mime) {
   // objek dari paket 'form-data' dan mengubahnya jadi teks "[object FormData]"
   // (17 byte) sehingga Groq menolak dengan 400 multipart: NextPart: EOF —
   // inilah kenapa suara selalu gagal sementara mode teks jalan.
+  // response_format 'verbose_json' supaya tiap segmen membawa no_speech_prob:
+  // Whisper sering "menebak" kata (mis. "terima kasih") dari bunyi yang bukan
+  // ucapan — batuk, bunyi pintu, TV. Kalau SEMUA segmen yakin itu bukan ucapan,
+  // kembalikan '' supaya pemanggil menjawab seperti transkrip kosong, bukan
+  // menjawab tebakan itu.
   const form = new FormData();
   form.append('file', new Blob([audioBuffer], { type: mime || 'audio/webm' }), 'audio.webm');
   form.append('model', 'whisper-large-v3');
   form.append('language', 'id');
-  form.append('response_format', 'json');
+  form.append('response_format', 'verbose_json');
   const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${GROQ_API_KEY}` },
@@ -203,7 +208,17 @@ async function groqTranscribe(audioBuffer, mime) {
   });
   if (!r.ok) throw new Error(`Groq STT gagal: ${r.status} ${await r.text()}`);
   const j = await r.json();
-  return (j.text || '').trim();
+  const text = (j.text || '').trim();
+  const segs = Array.isArray(j.segments) ? j.segments : [];
+  if (text && segs.length > 0) {
+    const probs = segs.map((s) => Number(s.no_speech_prob) || 0);
+    console.log(`[stt] no_speech_prob min=${Math.min(...probs).toFixed(2)} maks=${Math.max(...probs).toFixed(2)} text="${text.slice(0, 40)}"`);
+    if (probs.every((p) => p > 0.6)) {
+      console.log('[stt] Ditolak: bunyi bukan ucapan (batuk/sunyi), tidak dijawab.');
+      return '';
+    }
+  }
+  return text;
 }
 
 // Groq membatasi token per menit (gratis: 8.000). Kalau kena 429, tunggu
