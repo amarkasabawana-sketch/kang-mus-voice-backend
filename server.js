@@ -1058,12 +1058,15 @@ function piperSpeak(text) {
 // (setelah transkrip Whisper), sebelum runTurn, supaya tidak membakar kuota
 // chat/TTS untuk sekadar pamit. "stop musik" / "berhenti lagu" BUKAN perintah
 // tidur — itu perintah musik (ditangani aplikasi), jadi dikecualikan.
+// "stop rekam" / "berhenti rekam" juga BUKAN perintah tidur — itu perintah
+// video (ditangani aplikasi), jadi dikecualikan dengan cara yang sama.
 const STOP_PHRASES = ['stop', 'lanjut nanti', 'berhenti', 'udah dulu', 'istirahat dulu', 'nanti lagi', 'lanjut besok', 'cukup dulu'];
 const STOP_RE = new RegExp('^(' + STOP_PHRASES.join('|') + ')\\b', 'i');
 const STOP_MUSIC_RE = /^(stop|berhenti|udah dulu)\s+(musik|lagu|lagunya)\b/i;
+const STOP_VIDEO_RE = /^(stop|berhenti)\s+rekam\b/i;
 function isStopCommand(text) {
   const t = String(text || '').trim();
-  if (STOP_MUSIC_RE.test(t)) return false;
+  if (STOP_MUSIC_RE.test(t) || STOP_VIDEO_RE.test(t)) return false;
   return STOP_RE.test(t);
 }
 const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
@@ -1098,6 +1101,46 @@ function handleMusicCommand(ws, text) {
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
   console.log('[musik] Buka ' + music.platform + ': ' + music.query);
   return true;
+}
+
+// Perintah kamera (di dalam aplikasi): kalau pesan pengguna adalah perintah
+// membuka kamera atau mengambil foto, server tidak memanggil LLM — langsung
+// minta aplikasi membuka panel kameranya. Dicek di turn teks dan turn suara
+// (setelah transkrip Whisper), setelah cek perintah berhenti dan di samping
+// perintah musik, sebelum runTurn. Kalimat biasa yang kebetulan menyebut
+// "kamera"/"foto" tanpa kata perintah (mis. "kamera hp saya rusak" atau
+// "foto saya rusak") BUKAN perintah — tetap jadi obrolan biasa.
+const CAMERA_OPEN_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?buka\s+kamera[.!?\s]*$/i;
+const CAMERA_PHOTO_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:foto(?:in)?\s+(?:saya|aku)|ambil\s+foto)[.!?\s]*$/i;
+const CAMERA_RECORD_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:rekam\s+video|buat\s+video)[.!?\s]*$/i;
+const CAMERA_STOP_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:berhenti|stop)\s+rekam[.!?\s]*$/i;
+function handleCameraCommand(ws, text) {
+  const t = String(text || '').trim();
+  if (CAMERA_OPEN_RE.test(t)) {
+    ws.send(JSON.stringify({ type: 'open_camera', text: 'Membuka kamera — senyum ya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[kamera] Buka kamera');
+    return true;
+  }
+  if (CAMERA_PHOTO_RE.test(t)) {
+    ws.send(JSON.stringify({ type: 'take_photo', text: 'Siap, saya foto ya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[kamera] Ambil foto');
+    return true;
+  }
+  if (CAMERA_RECORD_RE.test(t)) {
+    ws.send(JSON.stringify({ type: 'record_video', text: 'Siap, merekam video ya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[kamera] Rekam video');
+    return true;
+  }
+  if (CAMERA_STOP_RE.test(t)) {
+    ws.send(JSON.stringify({ type: 'stop_record', text: 'Video berhenti, ini hasilnya.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[kamera] Berhenti rekam');
+    return true;
+  }
+  return false;
 }
 
 /* Satu turn penuh dari teks pengguna: chat (Gemini gratis, fallback Groq;
@@ -1325,6 +1368,7 @@ wss.on('connection', (ws) => {
             return;
           }
           if (handleMusicCommand(ws, text)) return;
+          if (handleCameraCommand(ws, text)) return;
           if (!GEMINI_API_KEY && !GROQ_API_KEY) {
             ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GEMINI_API_KEY dan GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
             return;
@@ -1359,6 +1403,7 @@ wss.on('connection', (ws) => {
         return;
       }
       if (handleMusicCommand(ws, text)) return;
+      if (handleCameraCommand(ws, text)) return;
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
       // supaya Nadia menjawab arah dari posisi pengguna saat ini.
       const userText = ws._loc ? `${text} [lokasi saya: ${ws._loc.lat.toFixed(5)}, ${ws._loc.lon.toFixed(5)}]` : text;
