@@ -94,6 +94,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, rating, nomor telepon, tempat terdekat, "cari X di Y"), WAJIB gunakan alat maps_place dengan nama tempat + kota/daerahnya, lalu laporkan detailnya: nama, alamat, rating, jam buka, telepon, dan tautan Google Maps-nya. Kalau tidak ditemukan, katakan terus terang — jangan mengarang alamat atau jam buka.',
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
+  'Musik diputar lewat YouTube atau Spotify yang dibuka dari aplikasi; kalau diminta berhenti atau mematikan musik, jawab bahwa musiknya dimatikan dari YouTube atau Spotify-nya, karena aplikasi tidak bisa menghentikan musik di aplikasi lain.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute.',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
@@ -1052,6 +1053,38 @@ function isStopCommand(text) {
 }
 const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
 
+// Perintah musik (YouTube/Spotify): kalau pesan pengguna adalah perintah
+// memutar musik, server tidak memanggil LLM — langsung minta aplikasi
+// membuka pencarian YouTube/Spotify di tab baru. Dicek di turn teks dan
+// turn suara (setelah transkrip Whisper), setelah cek perintah berhenti
+// dan sebelum runTurn, supaya tidak membakar kuota chat/TTS.
+// "stop musik" / "berhenti musik" BUKAN perintah buka musik — itu jatuh
+// ke chat biasa (Nadia menjelaskan cara mematikan musiknya).
+const MUSIC_RE = /^\s*(?:nadia[,\s]*)?(?:putar|putarkan|mainkan|play)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+function parseMusicCommand(text) {
+  const m = MUSIC_RE.exec(String(text || ''));
+  if (!m) return null;
+  let query = (m[1] || '').trim();
+  query = query.replace(/^(lagu|musik)\s+/i, '');
+  if (!query || /^(lagu|musik)$/i.test(query)) query = 'musik';
+  const rawPlatform = (m[2] || '').toLowerCase();
+  const isSpotify = rawPlatform === 'spotify' || rawPlatform === 'sp';
+  const platform = isSpotify ? 'spotify' : 'youtube';
+  const platformName = isSpotify ? 'Spotify' : 'YouTube';
+  const url = isSpotify
+    ? 'https://open.spotify.com/search/' + encodeURIComponent(query)
+    : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
+  return { query, platform, platformName, url };
+}
+function handleMusicCommand(ws, text) {
+  const music = parseMusicCommand(text);
+  if (!music) return false;
+  ws.send(JSON.stringify({ type: 'open_url', url: music.url, platform: music.platform, text: 'Membuka ' + music.platformName + ': ' + music.query + ' — tinggal ketuk putar ya.' }));
+  ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  console.log('[musik] Buka ' + music.platform + ': ' + music.query);
+  return true;
+}
+
 /* Satu turn penuh dari teks pengguna: chat (Gemini gratis, fallback Groq;
    streaming token) -> reply
    -> suara: Google TTS Indonesia (natural, utama) -> Piper WAV (fallback)
@@ -1276,6 +1309,7 @@ wss.on('connection', (ws) => {
             console.log('[tidur] Perintah berhenti:', text.slice(0, 40));
             return;
           }
+          if (handleMusicCommand(ws, text)) return;
           if (!GEMINI_API_KEY && !GROQ_API_KEY) {
             ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GEMINI_API_KEY dan GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
             return;
@@ -1309,6 +1343,7 @@ wss.on('connection', (ws) => {
         console.log('[tidur] Perintah berhenti (suara):', text.slice(0, 40));
         return;
       }
+      if (handleMusicCommand(ws, text)) return;
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
       // supaya Nadia menjawab arah dari posisi pengguna saat ini.
       const userText = ws._loc ? `${text} [lokasi saya: ${ws._loc.lat.toFixed(5)}, ${ws._loc.lon.toFixed(5)}]` : text;
