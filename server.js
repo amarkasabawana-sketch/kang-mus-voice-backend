@@ -100,6 +100,23 @@ const SYSTEM_PROMPT = [
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
 
+// Tanggal hari ini (WIB) + aturan kebaruan berita — ditempel ke system
+// prompt di tiap request supaya kata 'terbaru' berjangkar ke hari ini.
+// Sebelumnya model tidak pernah diberi tahu hari ini tanggal berapa, dan
+// hasil pencarian tidak bertanggal, sehingga ia memakai artikel lama
+// ('sidang dijadwalkan') dan menjawab basi 'belum ada wapres terpilih'
+// padahal MPR sudah menetapkan Amran pada 11 Des 2026 (kasus 2026-12-11).
+function todayLine() {
+  try {
+    const s = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+    return `Hari ini ${s} (WIB).`;
+  } catch (_) { return ''; }
+}
+const NEWS_FRESHNESS_RULE = 'Untuk berita atau peristiwa terkini: jawab HANYA dari hasil pencarian web_search yang tanggalnya PALING BARU; bila ada hasil yang bertentangan, utamakan yang terbaru. Jangan menyajikan sesuatu yang "dijadwalkan" atau "direncanakan" sebagai keadaan saat ini bila ada hasil yang lebih baru yang melaporkan hasilnya. Hasil pencarian mencantumkan tanggal tiap artikel di dalam tanda [kurung] — pakai tanggal itu.';
+function systemPromptNow() {
+  return SYSTEM_PROMPT + ' ' + todayLine() + ' ' + NEWS_FRESHNESS_RULE;
+}
+
 // --- Memori percakapan antar sesi (permintaan Chandra 2026-12-10) ---
 // Satu histori bersama untuk semua koneksi (hanya ada satu pengguna).
 // Disimpan ke file JSON di disk server (data/history.json — file runtime,
@@ -260,7 +277,7 @@ async function groqChat(history, onToken) {
   const r = await groqChatFetch({
     model: GROQ_LLM_MODEL,
     stream: true,
-    messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
+    messages: [{ role: 'system', content: systemPromptNow() }, ...history],
   });
   if (!r.ok) throw new Error(`Groq LLM gagal: ${r.status} ${await r.text()}`);
   const reader = r.body.getReader();
@@ -393,6 +410,35 @@ async function weatherSearch(query) {
   } catch (e) { console.error('Cuaca gagal:', e.message); return null; }
 }
 
+// Apakah pertanyaan ini berita/peristiwa terkini? Hanya untuk pola ini
+// pencarian memakai Tavily topic 'news' + time_range; pertanyaan lain
+// (cek akun medsos, fakta umum, 'apa itu X') tetap memakai pencarian umum
+// supaya tidak terjebak di sumber berita saja.
+const NEWS_RE = /berita|news|terkini|terbaru|terpilih|menang|kalah|pemilu|pilpres|wapres|presiden|menteri|kabinet|gempa|banjir|kecelakaan|skor|juara|piala|liga|sidang|mpr|dpr|putusan|vonis|demo|unjuk rasa|hari ini|kemarin|baru saja/i;
+
+// Satu panggilan Tavily; mengembalikan hasil ternormalisasi
+// [{title, content, url, date}] terurut dari yang terbaru (yang tanpa
+// tanggal ditaruh paling akhir), atau null kalau gagal. 'date' diambil
+// dari published_date Tavily (format YYYY-MM-DD).
+async function tavilySearch(q, opts) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const r = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { Authorization: 'Bearer ' + process.env.TAVILY_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, max_results: 5, ...(opts || {}) }),
+    });
+    clearTimeout(t);
+    if (!r.ok) { console.error('Tavily gagal:', r.status, JSON.stringify(opts || {})); return null; }
+    const j = await r.json();
+    const hits = (j.results || []).map((x) => ({ title: x.title || '', content: _cleanSnippet(x.content), url: x.url || '', date: String(x.published_date || '').slice(0, 10) })).filter((h) => h.title && h.content);
+    hits.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    return hits;
+  } catch (e) { clearTimeout(t); console.error('Tavily gagal:', e.message, JSON.stringify(opts || {})); return null; }
+}
+
 async function webSearch(query) {
   const q = (query || '').trim().slice(0, 200);
   if (!q) return 'Tidak ada kata kunci pencarian.';
@@ -403,24 +449,34 @@ async function webSearch(query) {
   // 0) Tavily Search API (gratis 1.000 kredit/bulan, isi ulang tiap bulan,
   //    tanpa kartu; kunci di env TAVILY_API_KEY)
   if (process.env.TAVILY_API_KEY) {
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 12000);
-      const r = await fetch('https://api.tavily.com/search', {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { Authorization: 'Bearer ' + process.env.TAVILY_API_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q, search_depth: 'basic', max_results: 5 }),
-      });
-      clearTimeout(t);
-      if (r.ok) {
-        const j = await r.json();
-        const hits = (j.results || []).map((x) => `- ${x.title}: ${_cleanSnippet(x.content)} (${x.url})`).filter((s) => s.length > 10);
-        if (hits.length) { console.log('Pencarian Tavily:', q, '-', hits.length, 'hasil'); return 'Hasil pencarian web untuk "' + q + '":\n' + hits.join('\n'); }
-      } else {
-        console.error('Tavily gagal:', r.status);
+    let hits = null;
+    let via = 'umum';
+    if (NEWS_RE.test(q)) {
+      // Berita/peristiwa terkini: cari di sumber BERITA dari HARI INI dulu
+      // (topic 'news' + time_range 'day'); kalau kosong, ulangi seminggu
+      // terakhir; kalau masih kosong, jatuh ke pencarian umum di bawah.
+      // Tanpa ini, pencarian umum mengembalikan artikel lama ('sidang
+      // dijadwalkan 11 Des, dua kandidat') sehingga Nadia menjawab basi
+      // 'belum ada wapres terpilih' padahal MPR sudah menetapkan Amran
+      // pada 11 Des 2026 (kasus 2026-12-11).
+      hits = await tavilySearch(q, { topic: 'news', time_range: 'day', search_depth: 'advanced' });
+      via = 'berita-hari-ini';
+      if (!hits || !hits.length) {
+        hits = await tavilySearch(q, { topic: 'news', time_range: 'week', search_depth: 'advanced' });
+        via = 'berita-seminggu';
       }
-    } catch (e) { console.error('Tavily gagal:', e.message); }
+    }
+    if (!hits || !hits.length) {
+      hits = await tavilySearch(q, { search_depth: 'basic' });
+      via = 'umum';
+    }
+    if (hits && hits.length) {
+      // Sertakan tanggal tiap artikel ([YYYY-MM-DD]) dan urutkan dari yang
+      // terbaru, supaya model bisa membedakan artikel lama vs baru.
+      const lines = hits.map((h) => `- [${h.date || 'tanpa tanggal'}] ${h.title}: ${h.content} (${h.url})`);
+      console.log('Pencarian Tavily (' + via + '):', q, '-', hits.length, 'hasil | teratas:', hits.slice(0, 3).map((h) => `[${h.date || '?'}] ${h.title}`).join(' ; '));
+      return 'Hasil pencarian web untuk "' + q + '":\n' + lines.join('\n');
+    }
   }
   // 1) DuckDuckGo HTML
   try {
@@ -679,7 +735,7 @@ async function groqChatMaybeSearch(history, onToken) {
     const r = await groqChatFetch({
       model: GROQ_LLM_MODEL,
       stream: false,
-      messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...history],
+      messages: [{ role: 'system', content: systemPromptNow() }, ...history],
       tools: NADIA_TOOLS,
       tool_choice: 'auto',
     });
@@ -963,7 +1019,7 @@ async function geminiChatMaybeSearch(history, onToken, model, image) {
   };
   for (let round = 0; round < 2; round++) {
     const res = await geminiStream(model, {
-      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      systemInstruction: { parts: [{ text: systemPromptNow() }] },
       contents: contentsWithImage(),
       tools: geminiTools(),
       generationConfig: geminiGenerationConfig(model),
@@ -1006,7 +1062,7 @@ async function geminiChatMaybeSearch(history, onToken, model, image) {
   // Ronde tool habis (2x) tapi model masih memanggil tool — jawaban akhir
   // tanpa tool, streaming langsung ke HP seperti biasa.
   const res = await geminiStream(model, {
-    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    systemInstruction: { parts: [{ text: systemPromptNow() }] },
     contents: contentsWithImage(),
     generationConfig: geminiGenerationConfig(model),
   }, onToken);
