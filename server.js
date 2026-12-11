@@ -55,7 +55,7 @@ const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-f
 // Voice bisa diganti lewat env GEMINI_TTS_VOICE tanpa ubah kode.
 // Model TTS utama + cadangan (model preview bisa dihentikan Google sewaktu-waktu).
 const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE || 'Kore';
-const GEMINI_TTS_MODELS = [process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts', 'gemini-3.1-flash-tts-preview'].filter((m, i, a) => m && a.indexOf(m) === i);
+const GEMINI_TTS_MODELS = [process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'].filter((m, i, a) => m && a.indexOf(m) === i);
 // Config thinking PER KELUARGA MODEL (dokumen resmi Google, Generate Content API):
 //  - Gemini 2.5 ke bawah: thinkingBudget (token) — 0 = thinking dimatikan.
 //  - Gemini 3 ke atas: thinkingLevel — 'LOW' (cepat, latensi rendah; cocok
@@ -170,6 +170,7 @@ app.get('/health', (req, res) => {
   res.json({
     ok: true,
     voice: 'Nadia (Gemini TTS ' + GEMINI_TTS_VOICE + ')',
+    ttsModel: GEMINI_TTS_MODELS[0],
     geminiConfigured: Boolean(GEMINI_API_KEY),
     geminiModel: GEMINI_MODEL,
     groqConfigured: Boolean(GROQ_API_KEY),
@@ -1035,6 +1036,22 @@ function piperSpeak(text) {
   });
 }
 
+// Perintah berhenti (mode Panggil 'Nadia'): kalau pesan pengguna DIAWALI salah
+// satu frasa ini, Nadia tidak menjawab lewat LLM — dia pamit singkat dan
+// aplikasi kembali siaga menunggu panggilan. Dicek di turn teks dan turn suara
+// (setelah transkrip Whisper), sebelum runTurn, supaya tidak membakar kuota
+// chat/TTS untuk sekadar pamit. "stop musik" / "berhenti lagu" BUKAN perintah
+// tidur — itu perintah musik (ditangani aplikasi), jadi dikecualikan.
+const STOP_PHRASES = ['stop', 'lanjut nanti', 'berhenti', 'udah dulu', 'istirahat dulu', 'nanti lagi', 'lanjut besok', 'cukup dulu'];
+const STOP_RE = new RegExp('^(' + STOP_PHRASES.join('|') + ')\\b', 'i');
+const STOP_MUSIC_RE = /^(stop|berhenti|udah dulu)\s+(musik|lagu|lagunya)\b/i;
+function isStopCommand(text) {
+  const t = String(text || '').trim();
+  if (STOP_MUSIC_RE.test(t)) return false;
+  return STOP_RE.test(t);
+}
+const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
+
 /* Satu turn penuh dari teks pengguna: chat (Gemini gratis, fallback Groq;
    streaming token) -> reply
    -> suara: Google TTS Indonesia (natural, utama) -> Piper WAV (fallback)
@@ -1078,8 +1095,10 @@ async function runTurn(ws, history, userText) {
 
 // Gemini TTS — suara perempuan natural dari Gemini (pilihan Chandra 2026-12-10:
 // Kore, suara no. 4 dari contoh yang dikirim).
-// API mengembalikan PCM mentah 24 kHz 16-bit mono (base64) — dibungkus jadi WAV
-// supaya aplikasi bisa memutarnya (aplikasi sudah bisa memutar WAV base64).
+// Model 3.8 (migrasi 2026-12-11; model 2.5/3.1 preview pensiun 18 Des 2026)
+// mengembalikan WAV lengkap by default; model lama mengembalikan PCM mentah
+// 24 kHz 16-bit mono (base64) yang harus dibungkus jadi WAV. Deteksi lewat
+// mimeType + header RIFF supaya kedua format tetap jalan.
 // Kalau gagal/kuota habis, kembalikan null supaya runTurn jatuh ke Edge.
 // Model utama yang 404/400 (sudah dihentikan Google) -> coba model cadangan.
 const GEMINI_TTS_VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algenib', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Algieba', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sulafat', 'Alnilam', 'Rasalgethi', 'Sadachbia', 'Sadaltager'];
@@ -1132,10 +1151,14 @@ async function geminiTTS(text, voiceName) {
         const j = await r.json();
         const part = (j.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
         if (!part) { console.error(`Gemini TTS ${model}: tidak ada audio`); return null; }
-        const pcm = Buffer.from(part.inlineData.data, 'base64');
-        if (pcm.length < 1000) { console.error(`Gemini TTS ${model}: audio kosong`); return null; }
-        console.log(`Gemini TTS ${model} (${voice}): ${pcm.length} byte PCM`);
-        return { wav: pcmToWav(pcm), voice, model };
+        const raw = Buffer.from(part.inlineData.data, 'base64');
+        if (raw.length < 1000) { console.error(`Gemini TTS ${model}: audio kosong`); return null; }
+        // 3.8 mengembalikan WAV lengkap; model lama PCM mentah. Deteksi dari
+        // mimeType, dengan fallback ke isi byte (RIFF) supaya keduanya jalan.
+        const mime = String(part.inlineData.mimeType || '');
+        const isWav = mime.startsWith('audio/wav') || raw.slice(0, 4).toString('ascii') === 'RIFF';
+        console.log(`Gemini TTS ${model} (${voice}): ${raw.length} byte ${isWav ? 'WAV' : 'PCM'}`);
+        return { wav: isWav ? raw : pcmToWav(raw), voice, model };
       } catch (e) { console.error(`Gemini TTS ${model} gagal:`, e.message); return null; }
     }
     // Semua model ditolak 429 di ronde ini — jeda 8 detik lalu coba sekali
@@ -1246,13 +1269,20 @@ wss.on('connection', (ws) => {
           return;
         }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
+          const text = msg.text.trim();
+          if (isStopCommand(text)) {
+            ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
+            ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+            console.log('[tidur] Perintah berhenti:', text.slice(0, 40));
+            return;
+          }
           if (!GEMINI_API_KEY && !GROQ_API_KEY) {
             ws.send(JSON.stringify({ type: 'error', message: 'Backend belum dikonfigurasi: GEMINI_API_KEY dan GROQ_API_KEY tidak ada. Ini bukan demo — tidak ada jawaban lokal.' }));
             return;
           }
           try {
             ws.send(JSON.stringify({ type: 'state', state: 'THINKING' }));
-            await runTurn(ws, history, msg.text.trim());
+            await runTurn(ws, history, text);
           } catch (e) {
             ws.send(JSON.stringify({ type: 'error', message: String(e.message || e) }));
             ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
@@ -1273,6 +1303,12 @@ wss.on('connection', (ws) => {
         return;
       }
       ws.send(JSON.stringify({ type: 'transcript', text }));
+      if (isStopCommand(text)) {
+        ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
+        ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+        console.log('[tidur] Perintah berhenti (suara):', text.slice(0, 40));
+        return;
+      }
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
       // supaya Nadia menjawab arah dari posisi pengguna saat ini.
       const userText = ws._loc ? `${text} [lokasi saya: ${ws._loc.lat.toFixed(5)}, ${ws._loc.lon.toFixed(5)}]` : text;
