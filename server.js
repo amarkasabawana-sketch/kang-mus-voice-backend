@@ -103,10 +103,11 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?"), kenali dulu objeknya dari gambar yang dilampirkan, lalu gunakan alat web_search untuk mencari informasi tentang objek itu di internet sebelum menjelaskan — supaya penjelasan berisi info nyata dari internet, bukan sekadar tebakan dari gambar.',
   'Kamu bisa mengoperasikan kamera, musik, dan perekam di HP Chandra lewat alat perintah yang tersedia. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun, panggil alat yang sesuai dan jangan menolak atau mengaku tidak bisa. Panggil alat hanya bila dia jelas memintamu melakukannya sekarang, bukan saat sekadar membicarakan kamera, foto, musik, atau rekaman.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
-  'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, rating, nomor telepon, tempat terdekat, "cari X di Y"), WAJIB gunakan alat maps_place dengan nama tempat + kota/daerahnya, lalu laporkan detailnya: nama, alamat, rating, jam buka, telepon, dan tautan Google Maps-nya. Kalau tidak ditemukan, katakan terus terang — jangan mengarang alamat atau jam buka.',
+  'Kalau Chandra memerintahkan mencari/mengecek/membaca data atau informasi dengan kata-kata apa pun (mis. "cari...", "cek...", "baca data...", "carikan informasi..."), kamu WAJIB mencari sendiri memakai alat yang sesuai dan menjawab dari hasil yang ditemukan, menyebut sumbernya. Tempat/kategori tempat terdekat (dokter, klinik, apotek, warung, SPBU, ATM, masjid, sekolah, toko, hotel, bengkel, dan kategori lain apa pun) -> alat maps_place. Pengetahuan/buku/penelitian ilmiah/kode-proyek/dataset terbuka -> alat open_data_search. Berita dan info web terkini -> alat web_search. Kalau hasil pencarian tidak menemukan, katakan terus terang tidak menemukan — jangan mengarang. Sebaliknya, obrolan biasa yang sekadar menyebut topik (mis. "kemarin saya ke dokter") BUKAN perintah mencari: tanggapi sebagai obrolan, jangan memanggil alat pencarian.',
+  'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, nomor telepon, tempat terdekat, "cari X di Y", atau kategori tempat apa pun seperti "cari dokter", "klinik dekat sini", "apotek paling dekat", "SPBU terdekat"), WAJIB gunakan alat maps_place. Untuk kategori/terdekat, isi query dengan kategorinya saja (mis. "dokter", "apotek terdekat") dan location dengan kota/daerah hanya bila Chandra menyebutkannya; server otomatis memakai lokasi GPS terakhir dari HP Chandra bila ada, jadi jangan menolak atau mengaku tidak bisa hanya karena Chandra tidak menyebut kota. Laporkan pilihan terdekat beserta jaraknya, alamat, telepon, dan jam buka bila ada di hasil alat; sebutkan sumbernya data terbuka OpenStreetMap. Kalau hasil alat menyatakan lokasi GPS belum diterima, sampaikan persis anjurannya: minta Chandra mengetuk tombol 📍 Lokasi di aplikasi lalu bertanya lagi, atau menyebutkan kota/daerahnya — ini satu-satunya pengecualian aturan jangan bertanya balik. Kalau tidak ditemukan, katakan terus terang — jangan mengarang nama tempat, alamat, atau jam buka.',
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Musik diputar lewat YouTube atau Spotify yang dibuka dari aplikasi; kalau diminta berhenti atau mematikan musik, jawab bahwa musiknya dimatikan dari YouTube atau Spotify-nya, karena aplikasi tidak bisa menghentikan musik di aplikasi lain.',
-  'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute.',
+  'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
 
@@ -210,7 +211,10 @@ app.get('/health', (req, res) => {
     liveModel: GEMINI_LIVE_MODEL,
     liveVoice: GEMINI_LIVE_VOICE,
     maps: true,
-    mapsGoogle: Boolean(process.env.SERPER_API_KEY),
+    mapsGoogle: false, // data tempat sekarang murni data terbuka OSM
+    mapsOpenData: true,
+    mapsSource: 'OpenStreetMap (Overpass/Photon/Nominatim/OSRM)',
+    openDataSearch: true,
   });
 });
 
@@ -345,13 +349,30 @@ const NADIA_TOOLS = [{
 }, {
   type: 'function',
   function: {
-    name: 'maps_place',
-    description: 'Cari tempat di peta (Google Maps): nama, alamat lengkap, rating, jumlah ulasan, jam buka, nomor telepon, website, dan koordinat. Pakai ini untuk semua pertanyaan tentang tempat: di mana, alamatnya, jam buka, rating, telepon, atau tempat terdekat.',
+    name: 'open_data_search',
+    description: 'Cari dan baca data terbuka (open data/open source) di internet atas perintah Chandra dengan kata-kata apa pun ("cari...", "cek...", "baca data...", "carikan informasi..."): pengetahuan/entitas dari Wikipedia & Wikidata, buku dari Open Library, penelitian/jurnal ilmiah dari OpenAlex & Crossref, kode/proyek open source dari GitHub, dan dataset terbuka dari katalog CKAN. Pakai ini bila Chandra memerintahkan mencari/mengecek/membaca data atau informasi umum, buku, jurnal, proyek GitHub, atau dataset. Untuk berita terkini pakai web_search; untuk tempat terdekat pakai maps_place. Jawab dari hasil alat ini dan sebutkan sumbernya; kalau tidak ditemukan, katakan terus terang.',
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Nama tempat yang dicari, contoh: "Pasar Tanjung" atau "Pantai Papuma".' },
-        location: { type: 'string', description: 'Kota/daerah tempat itu, contoh: "Jember, Jawa Timur". Kosongkan kalau tidak disebutkan.' },
+        query: { type: 'string', description: 'Topik/kata kunci yang dicari, contoh: "sejarah Jember", "buku Laskar Pelangi", "jurnal kecerdasan buatan", "proyek github kacamata pintar", "dataset cuaca Indonesia".' },
+        kind: { type: 'string', enum: ['auto', 'knowledge', 'book', 'research', 'code', 'dataset'], description: 'Jenis data bila jelas: knowledge=pengetahuan, book=buku, research=jurnal/penelitian, code=kode/proyek GitHub, dataset=dataset terbuka. Kosongkan/auto bila tidak jelas.' },
+      },
+      required: ['query'],
+    },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'maps_place',
+    description: 'Cari tempat dari data terbuka OpenStreetMap: (1) tempat bernama tertentu (nama, alamat, jam buka, telepon, website, koordinat), dan (2) kategori tempat terdekat apa pun — dokter, dokter gigi, klinik, rumah sakit, puskesmas, apotek, warung/restoran/kafe, SPBU, ATM/bank, masjid/tempat ibadah, sekolah/kampus, toko/supermarket/pasar, hotel/penginapan, bengkel, kantor polisi, terminal/stasiun, wisata/taman, salon, laundry, dan kategori umum lain — diurutkan dari yang terdekat beserta jaraknya. Server otomatis memakai lokasi GPS terakhir HP Chandra untuk pencarian terdekat. Pakai ini untuk semua perintah/pertanyaan tempat: "cari dokter", "klinik dekat sini", "apotek paling dekat", di mana, alamatnya, jam buka, telepon, atau tempat terdekat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Nama tempat ("Pasar Tanjung", "RSUD dr. Soebandi") ATAU kategori tempat ("dokter", "apotek terdekat", "SPBU", "warung makan dekat sini").' },
+        location: { type: 'string', description: 'Kota/daerah bila Chandra menyebutkannya, contoh: "Jember, Jawa Timur", atau koordinat "lat, lon" bila disebutkan. Kosongkan kalau tidak disebutkan — server memakai GPS terakhir.' },
+        category: { type: 'string', description: 'Kategori tempat bila jelas, contoh: "dokter", "klinik", "apotek", "spbu". Boleh dikosongkan.' },
+        lat: { type: 'number', description: 'Lintang titik pencarian hanya bila Chandra menyebutkan koordinat. Biasanya kosongkan.' },
+        lon: { type: 'number', description: 'Bujur titik pencarian hanya bila Chandra menyebutkan koordinat. Biasanya kosongkan.' },
       },
       required: ['query'],
     },
@@ -634,14 +655,390 @@ async function webSearch(query) {
   return 'Tidak menemukan hasil pencarian untuk "' + q + '".';
 }
 
-// --- Peta & tempat untuk Nadia (Google Maps) ---
-// API resmi Google Maps butuh kartu (Google Cloud billing), jadi Nadia pakai
-// dua sumber gratis tanpa kartu:
-//  - Serper Places (data Google Maps asli: nama, alamat, rating, jam buka,
-//    telepon, website; kunci gratis di env SERPER_API_KEY, 2.500 pencarian
-//    sekali daftar, tanpa kartu). Kalau kunci tidak ada, dilewati.
-//  - OpenStreetMap Nominatim (tanpa key; alamat + koordinat + jam buka kalau ada).
-// Rute/jarak pakai OSRM (gratis, tanpa key): jarak jalan + waktu tempuh kendaraan.
+// --- Data terbuka umum untuk Nadia (open data / open source) ---
+// Perintah Chandra (2026-12-12): "Pokoknya nadia bisa baca semua data open
+// source di internet dia mencari sendiri ketika diperintahkan." Alat
+// open_data_search merutekan perintah cari/cek/baca data ke sumber terbuka
+// gratis tanpa kartu: Wikipedia/Wikidata (pengetahuan), Open Library
+// (buku), OpenAlex/Crossref (jurnal ilmiah), GitHub API publik (kode/proyek
+// open source, tanpa token, hormati rate limit), katalog CKAN (dataset
+// terbuka). Tempat/rute tetap OSM (di bawah), cuaca Open-Meteo, berita
+// terkini tetap web_search (Tavily) supaya kebaruan berita tidak regresi.
+// Semua hasil berlabel sumber + URL; tidak ditemukan = jujur, tidak
+// mengarang. Tanpa login/paywall bypass, tanpa data pribadi.
+async function _fetchJson(url, opts, timeoutMs) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs || 10000);
+  try {
+    const r = await fetch(url, { ...(opts || {}), signal: ctrl.signal, headers: { 'User-Agent': 'Nadia/1.0 (asisten suara; data terbuka)', ...((opts && opts.headers) || {}) } });
+    if (!r.ok) { console.error('Fetch JSON gagal:', r.status, String(url).slice(0, 120)); return null; }
+    return await r.json();
+  } catch (e) { console.error('Fetch JSON gagal:', e.message, String(url).slice(0, 120)); return null; }
+  finally { clearTimeout(t); }
+}
+function _clip(s, n) { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; }
+
+async function openDataKnowledge(q) {
+  const lines = [];
+  // Wikipedia Bahasa Indonesia: cari + ringkasan pembuka artikel teratas.
+  const wiki = await _fetchJson('https://id.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' + encodeURIComponent(q) + '&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exchars=600&inprop=url&format=json');
+  const pages = wiki && wiki.query && wiki.query.pages ? Object.values(wiki.query.pages).sort((a, b) => (a.index || 99) - (b.index || 99)) : [];
+  for (const p of pages.slice(0, 3)) {
+    if (!p.title) continue;
+    lines.push(`- [Wikipedia] ${p.title}: ${_clip(p.extract || '', 400)} (${p.fullurl || 'https://id.wikipedia.org/wiki/' + encodeURIComponent(p.title.replace(/ /g, '_'))})`);
+  }
+  // Wikidata: entitas + deskripsi singkat (data terstruktur terbuka).
+  const wd = await _fetchJson('https://www.wikidata.org/w/api.php?action=wbsearchentities&search=' + encodeURIComponent(q) + '&language=id&uselang=id&limit=3&format=json');
+  for (const e of ((wd && wd.search) || []).slice(0, 3)) {
+    if (!e.label) continue;
+    lines.push(`- [Wikidata] ${e.label}${e.description ? ': ' + _clip(e.description, 200) : ''} (https://www.wikidata.org/wiki/${e.id})`);
+  }
+  return lines;
+}
+async function openDataBooks(q) {
+  const j = await _fetchJson('https://openlibrary.org/search.json?q=' + encodeURIComponent(q) + '&limit=5&fields=title,author_name,first_publish_year,isbn,key');
+  return ((j && j.docs) || []).slice(0, 5).filter((d) => d.title).map((d) => {
+    const bits = [`[Open Library] ${d.title}`];
+    if (d.author_name && d.author_name.length) bits.push('oleh ' + d.author_name.slice(0, 3).join(', '));
+    if (d.first_publish_year) bits.push('terbit pertama ' + d.first_publish_year);
+    if (d.isbn && d.isbn.length) bits.push('ISBN ' + d.isbn[0]);
+    return '- ' + bits.join(' | ') + ` (https://openlibrary.org${d.key || ''})`;
+  });
+}
+async function openDataResearch(q) {
+  const j = await _fetchJson('https://api.openalex.org/works?search=' + encodeURIComponent(q) + '&per-page=5&select=display_name,publication_year,doi,primary_location,authorships');
+  const lines = ((j && j.results) || []).slice(0, 5).filter((w) => w.display_name).map((w) => {
+    const authors = (w.authorships || []).map((a) => a.author && a.author.display_name).filter(Boolean).slice(0, 3).join(', ');
+    const venue = w.primary_location && w.primary_location.source && w.primary_location.source.display_name;
+    const bits = [`[OpenAlex] ${w.display_name}`];
+    if (authors) bits.push(authors);
+    if (w.publication_year) bits.push(String(w.publication_year));
+    if (venue) bits.push(venue);
+    const url = w.doi || (w.primary_location && w.primary_location.landing_page_url) || '';
+    return '- ' + bits.join(' | ') + (url ? ` (${url})` : '');
+  });
+  if (lines.length) return lines;
+  // Cadangan Crossref (metadata publikasi terbuka).
+  const c = await _fetchJson('https://api.crossref.org/works?query=' + encodeURIComponent(q) + '&rows=5&select=title,author,published,DOI,URL');
+  return (((c && c.message && c.message.items) || [])).slice(0, 5).filter((w) => w.title && w.title[0]).map((w) => {
+    const authors = (w.author || []).map((a) => [a.given, a.family].filter(Boolean).join(' ')).filter(Boolean).slice(0, 3).join(', ');
+    const year = w.published && w.published['date-parts'] && w.published['date-parts'][0] && w.published['date-parts'][0][0];
+    const bits = [`[Crossref] ${w.title[0]}`];
+    if (authors) bits.push(authors);
+    if (year) bits.push(String(year));
+    return '- ' + bits.join(' | ') + (w.URL ? ` (${w.URL})` : '');
+  });
+}
+async function openDataCode(q) {
+  const j = await _fetchJson('https://api.github.com/search/repositories?q=' + encodeURIComponent(q) + '&sort=stars&order=desc&per_page=5', { headers: { Accept: 'application/vnd.github+json' } });
+  if (!j) return null; // gagal/rate limit — pemanggil jujur soal itu
+  return (j.items || []).slice(0, 5).map((r) => {
+    const bits = [`[GitHub] ${r.full_name}`];
+    if (r.description) bits.push(_clip(r.description, 200));
+    if (r.language) bits.push(r.language);
+    if (typeof r.stargazers_count === 'number') bits.push(r.stargazers_count + ' bintang');
+    return '- ' + bits.join(' | ') + ` (${r.html_url})`;
+  });
+}
+async function openDataDatasets(q) {
+  // Katalog CKAN: data.go.id dulu (Indonesia), lalu catalog.data.gov.
+  for (const base of ['https://data.go.id', 'https://catalog.data.gov']) {
+    const j = await _fetchJson(base + '/api/3/action/package_search?q=' + encodeURIComponent(q) + '&rows=5');
+    const results = (j && j.success && j.result && j.result.results) || [];
+    if (results.length) {
+      return results.slice(0, 5).filter((d) => d.title || d.name).map((d) => {
+        const org = d.organization && d.organization.title;
+        const bits = [`[CKAN ${base.replace('https://', '')}] ${d.title || d.name}`];
+        if (org) bits.push(org);
+        if (d.notes) bits.push(_clip(d.notes.replace(/<[^>]+>/g, ' '), 200));
+        return '- ' + bits.join(' | ') + ` (${base}/dataset/${d.name})`;
+      });
+    }
+  }
+  return [];
+}
+function openDataKind(q, kind) {
+  const k = String(kind || '').toLowerCase();
+  if (['knowledge', 'book', 'research', 'code', 'dataset'].includes(k)) return k;
+  const s = ' ' + String(q || '').toLowerCase() + ' ';
+  if (/\b(dataset|data terbuka|katalog data|open data)\b/.test(s)) return 'dataset';
+  if (/\b(github|repo|repository|kode|source code|proyek open source|library|framework)\b/.test(s)) return 'code';
+  if (/\b(jurnal|paper|penelitian|riset|artikel ilmiah|publikasi|doi|skripsi|tesis)\b/.test(s)) return 'research';
+  if (/\b(buku|novel|isbn|pengarang|penulis buku)\b/.test(s)) return 'book';
+  return 'knowledge';
+}
+async function openDataSearch(query, kind) {
+  const q = String(query || '').trim().slice(0, 200);
+  if (!q) return 'Tidak ada kata kunci data terbuka yang dicari.';
+  const k = openDataKind(q, kind);
+  let lines = null;
+  if (k === 'book') lines = await openDataBooks(q);
+  else if (k === 'research') lines = await openDataResearch(q);
+  else if (k === 'code') lines = await openDataCode(q);
+  else if (k === 'dataset') lines = await openDataDatasets(q);
+  else lines = await openDataKnowledge(q);
+  if (lines === null) {
+    return `Pencarian data terbuka untuk "${q}" sedang gagal diakses (sumbernya menolak/rate limit). Katakan terus terang pencarian sedang gagal dan jangan mengarang hasilnya.`;
+  }
+  if (!lines.length) {
+    return `Tidak menemukan data terbuka untuk "${q}" di sumber ${k === 'knowledge' ? 'Wikipedia/Wikidata' : k}. Katakan terus terang tidak menemukan di data terbuka; untuk berita/info web terkini gunakan web_search. Jangan mengarang.`;
+  }
+  console.log(`[open-data] ${k} "${q}" -> ${lines.length} hasil`);
+  return `Hasil data terbuka untuk "${q}" (sebutkan sumbernya ke Chandra):\n` + lines.join('\n');
+}
+
+// --- Peta & tempat untuk Nadia (data terbuka OpenStreetMap) ---
+// Perintah Chandra (2026-12-12): semua data tempat dari open source.
+// Tidak ada lagi Serper/Google Places di jalur ini. Sumber gratis tanpa
+// kartu, semuanya data terbuka OpenStreetMap (ODbL):
+//  - Overpass API: kategori tempat di sekitar titik (tag amenity/healthcare/
+//    shop/tourism/leisure/dll), diurutkan jarak.
+//  - Photon (komoot, berbasis OSM): cadangan kategori + pencarian generik
+//    kata kategori yang belum terpetakan, dibatasi kotak wilayah.
+//  - Nominatim: tempat bernama + geocode kota/daerah + reverse geocode.
+// Rute/jarak pakai OSRM (data OSM). Tautan hasil ke openstreetmap.org.
+const OSM_UA = 'Nadia/1.0 (asisten suara; data terbuka OpenStreetMap)';
+// Pemetaan kategori Bahasa Indonesia -> tag OSM. selectors: daftar alternatif;
+// tiap alternatif = {tags:[[kunci,nilai],...], nameRegex?, requireTag?}.
+// Urutan penting hanya untuk alias yang tumpang tindih — pencocokan memilih
+// alias terpanjang yang cocok (mis. "dokter gigi"/"dokter hewan" sebelum
+// "dokter", "warung makan" sebelum "warung kopi" tidak bentrok).
+const PLACE_CATEGORIES = [
+  { id: 'dokter-gigi', label: 'dokter gigi', aliases: ['dokter gigi', 'dentist', 'dental', 'klinik gigi'], selectors: [{ tags: [['amenity', 'dentist']] }, { tags: [['healthcare', 'dentist']] }] },
+  { id: 'dokter-hewan', label: 'dokter hewan', aliases: ['dokter hewan', 'klinik hewan', 'veterinary'], selectors: [{ tags: [['amenity', 'veterinary']] }, { tags: [['healthcare', 'veterinary']] }] },
+  { id: 'rumah-sakit', label: 'rumah sakit', aliases: ['rumah sakit', 'hospital'], selectors: [{ tags: [['amenity', 'hospital']] }, { tags: [['healthcare', 'hospital']] }] },
+  { id: 'puskesmas', label: 'puskesmas', aliases: ['puskesmas', 'pusat kesehatan masyarakat'], selectors: [{ tags: [['amenity', 'clinic']], nameRegex: 'puskesmas' }, { tags: [['healthcare', 'clinic']], nameRegex: 'puskesmas' }, { tags: [['healthcare', 'centre']], nameRegex: 'puskesmas' }] },
+  { id: 'klinik', label: 'klinik', aliases: ['klinik', 'clinic', 'balai pengobatan'], selectors: [{ tags: [['amenity', 'clinic']] }, { tags: [['healthcare', 'clinic']] }, { tags: [['healthcare', 'centre']] }] },
+  { id: 'apotek', label: 'apotek', aliases: ['apotek', 'apotik', 'pharmacy', 'toko obat'], selectors: [{ tags: [['amenity', 'pharmacy']] }, { tags: [['healthcare', 'pharmacy']] }] },
+  { id: 'dokter', label: 'dokter', aliases: ['praktik dokter', 'praktek dokter', 'dokter', 'doctor'], selectors: [{ tags: [['amenity', 'doctors']] }, { tags: [['healthcare', 'doctor']] }, { tags: [['amenity', 'clinic']], nameRegex: '(dr\\.|dokter|praktik|praktek)' }, { tags: [['healthcare', 'clinic']], nameRegex: '(dr\\.|dokter|praktik|praktek)' }] },
+  { id: 'fasilitas-kesehatan', label: 'fasilitas kesehatan', aliases: ['fasilitas kesehatan', 'layanan kesehatan', 'faskes'], selectors: [{ tags: [['amenity', 'hospital']] }, { tags: [['amenity', 'clinic']] }, { tags: [['amenity', 'doctors']] }, { tags: [['amenity', 'pharmacy']] }, { tags: [['healthcare', 'hospital']] }, { tags: [['healthcare', 'clinic']] }, { tags: [['healthcare', 'doctor']] }] },
+  { id: 'warung-makan', label: 'warung/restoran', aliases: ['warung makan', 'rumah makan', 'tempat makan', 'warteg', 'restoran', 'resto', 'restaurant', 'kuliner', 'kedai makan'], selectors: [{ tags: [['amenity', 'restaurant']] }, { tags: [['amenity', 'fast_food']] }, { tags: [['amenity', 'food_court']] }] },
+  { id: 'kafe', label: 'kafe/warung kopi', aliases: ['warung kopi', 'kedai kopi', 'coffee shop', 'kafe', 'cafe', 'warkop', 'kopi'], selectors: [{ tags: [['amenity', 'cafe']] }] },
+  { id: 'spbu', label: 'SPBU', aliases: ['spbu', 'pom bensin', 'stasiun pengisian bahan bakar', 'gas station', 'pertamina'], selectors: [{ tags: [['amenity', 'fuel']] }] },
+  { id: 'atm', label: 'ATM', aliases: ['mesin atm', 'atm'], selectors: [{ tags: [['amenity', 'atm']] }] },
+  { id: 'bank', label: 'bank', aliases: ['bank'], selectors: [{ tags: [['amenity', 'bank']] }] },
+  { id: 'masjid', label: 'masjid', aliases: ['masjid', 'musholla', 'mushola', 'surau', 'langgar'], selectors: [{ tags: [['amenity', 'place_of_worship'], ['religion', 'muslim']] }] },
+  { id: 'gereja', label: 'gereja', aliases: ['gereja', 'church'], selectors: [{ tags: [['amenity', 'place_of_worship'], ['religion', 'christian']] }] },
+  { id: 'tempat-ibadah', label: 'tempat ibadah', aliases: ['tempat ibadah', 'rumah ibadah'], selectors: [{ tags: [['amenity', 'place_of_worship']] }] },
+  { id: 'sekolah', label: 'sekolah', aliases: ['sekolah', 'school'], selectors: [{ tags: [['amenity', 'school']] }] },
+  { id: 'kampus', label: 'kampus', aliases: ['kampus', 'universitas', 'perguruan tinggi', 'university', 'college'], selectors: [{ tags: [['amenity', 'university']] }, { tags: [['amenity', 'college']] }] },
+  { id: 'supermarket', label: 'supermarket', aliases: ['supermarket', 'swalayan', 'minimarket'], selectors: [{ tags: [['shop', 'supermarket']] }, { tags: [['shop', 'convenience']] }] },
+  { id: 'pasar', label: 'pasar', aliases: ['pasar', 'marketplace'], selectors: [{ tags: [['amenity', 'marketplace']] }] },
+  { id: 'toko', label: 'toko', aliases: ['toko kelontong', 'toko', 'shop', 'store'], selectors: [{ tags: [['shop', 'convenience']] }, { tags: [['shop', 'supermarket']] }, { tags: [['shop', 'general']] }, { tags: [['shop', 'department_store']] }] },
+  { id: 'hotel', label: 'hotel/penginapan', aliases: ['hotel', 'penginapan', 'losmen', 'guest house', 'homestay', 'hostel'], selectors: [{ tags: [['tourism', 'hotel']] }, { tags: [['tourism', 'guest_house']] }, { tags: [['tourism', 'hostel']] }, { tags: [['tourism', 'motel']] }] },
+  { id: 'bengkel', label: 'bengkel', aliases: ['bengkel motor', 'bengkel mobil', 'bengkel'], selectors: [{ tags: [['shop', 'car_repair']] }, { tags: [['shop', 'motorcycle_repair']] }, { requireTag: 'shop', nameRegex: 'bengkel' }, { requireTag: 'craft', nameRegex: 'bengkel' }] },
+  { id: 'kantor-polisi', label: 'kantor polisi', aliases: ['kantor polisi', 'polsek', 'polres', 'polisi', 'police station'], selectors: [{ tags: [['amenity', 'police']] }] },
+  { id: 'terminal', label: 'terminal', aliases: ['terminal bus', 'terminal'], selectors: [{ tags: [['amenity', 'bus_station']] }] },
+  { id: 'stasiun', label: 'stasiun', aliases: ['stasiun kereta', 'stasiun'], selectors: [{ tags: [['railway', 'station']] }, { tags: [['railway', 'halt']] }, { tags: [['building', 'train_station']] }] },
+  { id: 'halte', label: 'halte', aliases: ['halte bus', 'halte'], selectors: [{ tags: [['highway', 'bus_stop']] }, { tags: [['public_transport', 'platform']] }] },
+  { id: 'wisata', label: 'tempat wisata', aliases: ['tempat wisata', 'objek wisata', 'wisata', 'tourist attraction'], selectors: [{ tags: [['tourism', 'attraction']] }, { tags: [['tourism', 'museum']] }, { tags: [['tourism', 'zoo']] }, { tags: [['tourism', 'theme_park']] }, { tags: [['tourism', 'viewpoint']] }] },
+  { id: 'taman', label: 'taman', aliases: ['taman', 'park', 'ruang terbuka hijau', 'alun-alun', 'alun alun'], selectors: [{ tags: [['leisure', 'park']] }, { tags: [['leisure', 'garden']] }] },
+  { id: 'salon', label: 'salon/pangkas rambut', aliases: ['pangkas rambut', 'potong rambut', 'barbershop', 'salon'], selectors: [{ tags: [['shop', 'hairdresser']] }, { tags: [['shop', 'beauty']] }] },
+  { id: 'laundry', label: 'laundry', aliases: ['laundry', 'binatu', 'cuci pakaian'], selectors: [{ tags: [['shop', 'laundry']] }, { tags: [['shop', 'dry_cleaning']] }] },
+  { id: 'kantor-pos', label: 'kantor pos', aliases: ['kantor pos', 'post office'], selectors: [{ tags: [['amenity', 'post_office']] }] },
+  { id: 'perpustakaan', label: 'perpustakaan', aliases: ['perpustakaan', 'library'], selectors: [{ tags: [['amenity', 'library']] }] },
+  { id: 'bioskop', label: 'bioskop', aliases: ['bioskop', 'cinema'], selectors: [{ tags: [['amenity', 'cinema']] }] },
+  { id: 'gym', label: 'tempat olahraga/gym', aliases: ['gym', 'fitness', 'tempat olahraga', 'lapangan olahraga', 'gor'], selectors: [{ tags: [['leisure', 'fitness_centre']] }, { tags: [['leisure', 'sports_centre']] }, { tags: [['leisure', 'pitch']] }] },
+  { id: 'parkir', label: 'tempat parkir', aliases: ['tempat parkir', 'parkir', 'parking'], selectors: [{ tags: [['amenity', 'parking']] }] },
+  { id: 'toilet-umum', label: 'toilet umum', aliases: ['toilet umum', 'toilet', 'wc umum'], selectors: [{ tags: [['amenity', 'toilets']] }] },
+  { id: 'toko-bangunan', label: 'toko bangunan', aliases: ['toko bangunan', 'material bangunan'], selectors: [{ tags: [['shop', 'doityourself']] }, { tags: [['shop', 'hardware']] }, { tags: [['shop', 'building_materials']] }] },
+  { id: 'toko-elektronik', label: 'toko elektronik', aliases: ['toko elektronik', 'elektronik'], selectors: [{ tags: [['shop', 'electronics']] }] },
+  { id: 'toko-pakaian', label: 'toko pakaian', aliases: ['toko pakaian', 'toko baju', 'pakaian'], selectors: [{ tags: [['shop', 'clothes']] }] },
+  { id: 'toko-buku', label: 'toko buku', aliases: ['toko buku', 'bookstore'], selectors: [{ tags: [['shop', 'books']] }] },
+  { id: 'tambal-ban', label: 'tambal ban', aliases: ['tambal ban'], selectors: [{ requireTag: 'shop', nameRegex: 'tambal ban' }, { tags: [['shop', 'tyres']] }] },
+];
+const PLACE_FILLER = new Set(['cari', 'carikan', 'tolong', 'minta', 'cek', 'lihat', 'lihatkan', 'tunjukkan', 'tunjukan', 'nadia', 'terdekat', 'paling', 'dekat', 'sini', 'sekitar', 'mana', 'dimana', 'di', 'mana?', 'lokasi', 'tempat', 'yang', 'ada', 'dong', 'ya', 'saya', 'aku', 'kami', 'kita', 'dari', 'ke', 'untuk', 'umum', 'praktik', 'praktek', 'buka', 'sekarang', 'hari', 'ini', '24', 'jam', 'terdekatnya', 'dekatnya', 'sekitarnya', 'daerah', 'wilayah', 'kota', 'kabupaten']);
+const PLACE_SPECIALTY = new Set(['anak', 'kandungan', 'mata', 'kulit', 'jantung', 'saraf', 'tht', 'paru', 'bedah', 'gigi', 'hewan', 'dalam', 'jiwa', 'tulang', 'ginjal', 'kecantikan', 'kelamin', 'radiologi', 'anestesi', 'patologi']);
+function _normPlaceText(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function _escapeRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+// Deteksi maksud kategori dari query (+category arg bila model mengisinya).
+// Mengembalikan {category, area, generic} atau null bila ini pencarian
+// tempat bernama (mis. "RSUD dr. Soebandi", "Klinik Sehat Sentosa").
+// Aturan: alias kategori cocok DAN sisa kata hanya kata pengisi/spesialisasi/
+// daerah ("di Jember", "dokter Jember" saat ada kata cari/terdekat). Sisa
+// nama khusus tanpa kata pencarian = tempat bernama, jangan dibelokkan.
+function detectPlaceCategory(query, categoryArg, location) {
+  const q = _normPlaceText(query);
+  const catText = _normPlaceText(categoryArg);
+  const locText = _normPlaceText(location);
+  const hasSearchWord = /\b(cari|carikan|terdekat|paling dekat|dekat sini|sekitar sini|di mana|dimana)\b/.test(q);
+  let best = null;
+  for (const cat of PLACE_CATEGORIES) {
+    for (const alias of cat.aliases) {
+      const a = _normPlaceText(alias);
+      const inQuery = new RegExp('(^|\\s)' + _escapeRe(a) + '(\\s|$)').test(q);
+      const inCat = catText === a || catText === cat.id;
+      if ((inQuery || inCat) && (!best || a.length > best.alias.length)) best = { cat, alias: a, inQuery };
+    }
+  }
+  if (best) {
+    let rest = best.inQuery ? q.replace(new RegExp('(^|\\s)' + _escapeRe(best.alias) + '(\\s|$)'), ' ').replace(/\s+/g, ' ').trim() : q;
+    if (locText && rest === locText) rest = '';
+    let area = '';
+    const diMatch = rest.match(/(?:^|\s)di\s+([a-z0-9\s-]+)$/);
+    if (diMatch && !/^(mana|sini|dekat|sekitar)/.test(diMatch[1].trim())) {
+      area = diMatch[1].trim();
+      rest = rest.slice(0, diMatch.index).trim();
+    }
+    const restTokens = rest ? rest.split(' ') : [];
+    const meaningful = restTokens.filter((t) => !PLACE_FILLER.has(t) && !PLACE_SPECIALTY.has(t));
+    if (!meaningful.length) return { category: best.cat, area, generic: '' };
+    if (hasSearchWord && meaningful.length <= 3 && !area) {
+      // "cari dokter Jember" / "dokter terdekat Jember": sisa = daerah.
+      return { category: best.cat, area: meaningful.join(' '), generic: '' };
+    }
+    if (catText && best.inQuery === false) return { category: best.cat, area, generic: '' };
+    return null; // sisa nama khusus -> tempat bernama
+  }
+  // Kategori generik belum terpetakan: "cari tambal ban terdekat" (sudah
+  // terpetakan), "toko sepeda paling dekat", "fotokopi dekat sini".
+  if (hasSearchWord) {
+    let phrase = q;
+    let area = '';
+    const diMatch = phrase.match(/(?:^|\s)di\s+([a-z0-9\s-]+)$/);
+    if (diMatch && !/^(mana|sini|dekat|sekitar)/.test(diMatch[1].trim())) { area = diMatch[1].trim(); phrase = phrase.slice(0, diMatch.index).trim(); }
+    const tokens = phrase.split(' ').filter((t) => t && !PLACE_FILLER.has(t));
+    if (tokens.length >= 1 && tokens.length <= 4) return { category: null, area, generic: tokens.join(' ') };
+  }
+  return null;
+}
+function _haversineM(lat1, lon1, lat2, lon2) {
+  const R = 6371000, rad = (d) => d * Math.PI / 180;
+  const dLat = rad(lat2 - lat1), dLon = rad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+function _fmtDist(m) { return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km'; }
+function _osmAddress(tags) {
+  const t = tags || {};
+  const street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
+  const parts = [street, t['addr:suburb'] || t['addr:neighbourhood'] || t['addr:village'], t['addr:city'] || t['addr:town'], t['addr:postcode']].filter(Boolean);
+  return parts.join(', ');
+}
+function _placeLabel(tags, fallback) {
+  const t = tags || {};
+  const name = t.name || '';
+  if (/puskesmas/i.test(name)) return 'puskesmas';
+  const v = t.amenity || t.healthcare || t.shop || t.tourism || t.leisure || t.railway || '';
+  const map = { doctors: 'praktik dokter', doctor: 'praktik dokter', dentist: 'dokter gigi', clinic: 'klinik', centre: 'klinik', hospital: 'rumah sakit', pharmacy: 'apotek', veterinary: 'dokter hewan', restaurant: 'restoran', fast_food: 'warung makan', food_court: 'tempat makan', cafe: 'kafe', fuel: 'SPBU', atm: 'ATM', bank: 'bank', place_of_worship: 'tempat ibadah', school: 'sekolah', university: 'kampus', college: 'kampus', supermarket: 'supermarket', convenience: 'toko/minimarket', marketplace: 'pasar', hotel: 'hotel', guest_house: 'penginapan', hostel: 'penginapan', motel: 'penginapan', car_repair: 'bengkel', police: 'kantor polisi', bus_station: 'terminal', station: 'stasiun', halt: 'stasiun', bus_stop: 'halte', attraction: 'tempat wisata', museum: 'museum', park: 'taman', garden: 'taman', hairdresser: 'salon/pangkas rambut', beauty: 'salon', laundry: 'laundry', dry_cleaning: 'laundry', post_office: 'kantor pos', library: 'perpustakaan', cinema: 'bioskop', fitness_centre: 'gym', sports_centre: 'tempat olahraga', parking: 'tempat parkir', toilets: 'toilet umum' };
+  return map[v] || fallback || v || 'tempat';
+}
+function _normalizePlace(el, center, fallbackLabel) {
+  const tags = el.tags || {};
+  const lat = typeof el.lat === 'number' ? el.lat : (el.center && el.center.lat);
+  const lon = typeof el.lon === 'number' ? el.lon : (el.center && el.center.lon);
+  if (typeof lat !== 'number' || typeof lon !== 'number') return null;
+  const name = String(tags.name || '').trim();
+  if (/^(jalan|jl\.?)\s/i.test(name)) return null; // jangan pernah jalan sebagai tempat
+  return {
+    name, label: _placeLabel(tags, fallbackLabel), lat, lon,
+    dist: _haversineM(center.lat, center.lon, lat, lon),
+    address: _osmAddress(tags),
+    phone: tags.phone || tags['contact:phone'] || '',
+    hours: tags.opening_hours || '',
+    website: tags.website || tags['contact:website'] || '',
+  };
+}
+function _dedupePlaces(places) {
+  const sorted = places.filter(Boolean).sort((a, b) => a.dist - b.dist);
+  const out = [];
+  for (const p of sorted) {
+    const key = _normPlaceText(p.name);
+    const dup = out.find((o) => key && _normPlaceText(o.name) === key && _haversineM(o.lat, o.lon, p.lat, p.lon) < 200);
+    if (dup) {
+      // Gabungkan detail yang kurang dari duplikat (node vs way tempat sama).
+      if (!dup.address && p.address) dup.address = p.address;
+      if (!dup.phone && p.phone) dup.phone = p.phone;
+      if (!dup.hours && p.hours) dup.hours = p.hours;
+      if (!dup.website && p.website) dup.website = p.website;
+      continue;
+    }
+    out.push(p);
+  }
+  const named = out.filter((p) => p.name);
+  // Tanpa nama hanya dipakai bila tidak ada yang bernama (maks 2), supaya
+  // hasil tidak dipenuhi titik anonim/duplikat kualitas rendah.
+  return named.length ? named : out.slice(0, 2);
+}
+function _formatPlaces(places, label, centerDesc, distFrom, radiusM) {
+  const top = places.slice(0, 5);
+  const lines = top.map((p) => {
+    const bits = [`${p.name || '(tanpa nama di peta)'} (${p.label}) — ${_fmtDist(p.dist)} dari ${distFrom}`];
+    if (p.address) bits.push('Alamat: ' + p.address);
+    if (p.phone) bits.push('Telepon: ' + p.phone);
+    if (p.hours) bits.push('Jam buka: ' + p.hours);
+    if (p.website) bits.push('Website: ' + p.website);
+    bits.push(`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`);
+    return '- ' + bits.join(' | ');
+  });
+  return `${label} terdekat ${centerDesc} (radius ${_fmtDist(radiusM)}, data terbuka OpenStreetMap, urut dari yang terdekat):\n` + lines.join('\n');
+}
+const OVERPASS_ENDPOINTS = (process.env.OVERPASS_URLS || 'https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter').split(',').map((s) => s.trim()).filter(Boolean);
+async function _overpassCategory(cat, center, radiusM, endpoint) {
+  const clauses = cat.selectors.map((sel) => {
+    let conds = '';
+    if (sel.requireTag) conds += `["${sel.requireTag}"]`;
+    for (const [k, v] of (sel.tags || [])) conds += `["${k}"="${v}"]`;
+    if (sel.nameRegex) conds += `["name"~"${sel.nameRegex.replace(/"/g, '')}",i]`;
+    return `nwr${conds}(around:${radiusM},${center.lat},${center.lon});`;
+  }).join('');
+  const q = `[out:json][timeout:8];(${clauses});out center tags 80;`;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const r = await fetch(endpoint, {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': OSM_UA },
+      body: new URLSearchParams({ data: q }).toString(),
+    });
+    if (!r.ok) { console.error('Overpass gagal:', r.status, endpoint); return null; }
+    const j = await r.json();
+    return (j.elements || []).map((el) => _normalizePlace(el, center, cat.label));
+  } catch (e) { console.error('Overpass gagal:', e.message, endpoint); return null; }
+  finally { clearTimeout(t); }
+}
+// Photon (komoot) berbasis OSM: cadangan bila Overpass gagal/kosong, dan
+// pencarian generik untuk kata kategori yang belum terpetakan. Dibatasi
+// kotak wilayah di sekitar titik + saringan jarak & nama/tag supaya tidak
+// mengembalikan jalan atau hasil tak relevan.
+async function _photonSearch(phrase, center, radiusM, osmTags) {
+  const latD = radiusM / 111320;
+  const lonD = radiusM / (111320 * Math.max(0.2, Math.cos(center.lat * Math.PI / 180)));
+  const bbox = [center.lon - lonD, center.lat - latD, center.lon + lonD, center.lat + latD].join(',');
+  const tagParams = (osmTags && osmTags.length) ? osmTags.map((t) => '&osm_tag=' + encodeURIComponent(t)).join('') : '';
+  // Catatan: Photon menolak lang=id (400, terverifikasi smoke 2026-12-12);
+  // tanpa lang nama lokal OSM tetap dikembalikan apa adanya.
+  const url = 'https://photon.komoot.io/api/?q=' + encodeURIComponent(phrase) + '&lat=' + center.lat + '&lon=' + center.lon + '&bbox=' + bbox + '&limit=20' + tagParams;
+  const j = await _fetchJson(url, { headers: { 'User-Agent': OSM_UA } }, 9000);
+  const feats = (j && j.features) || [];
+  const tokens = _normPlaceText(phrase).split(' ').filter((t) => t.length >= 3);
+  const out = [];
+  for (const f of feats) {
+    const p = f.properties || {};
+    const coords = f.geometry && f.geometry.coordinates;
+    if (!coords || p.osm_key === 'highway' || p.osm_key === 'boundary') continue;
+    const lon = coords[0], lat = coords[1];
+    const dist = _haversineM(center.lat, center.lon, lat, lon);
+    if (dist > radiusM * 1.2) continue;
+    const name = String(p.name || '').trim();
+    if (/^(jalan|jl\.?)\s/i.test(name)) continue;
+    if (osmTags && osmTags.length) {
+      if (!osmTags.includes(p.osm_key + ':' + p.osm_value)) continue;
+    } else {
+      const hay = _normPlaceText(name + ' ' + (p.osm_value || ''));
+      if (tokens.length && !tokens.some((t) => hay.includes(t))) continue;
+    }
+    const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+    out.push({
+      name, label: _placeLabel({ [p.osm_key]: p.osm_value }, phrase), lat, lon, dist,
+      address: [street, p.district, p.city, p.postcode].filter(Boolean).join(', '),
+      phone: '', hours: '', website: '',
+    });
+  }
+  return out;
+}
 async function geocodePlace(text) {
   const q = (text || '').trim().slice(0, 200);
   if (!q) return null;
@@ -650,7 +1047,7 @@ async function geocodePlace(text) {
     const t = setTimeout(() => ctrl.abort(), 10000);
     const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&q=' + encodeURIComponent(q), {
       signal: ctrl.signal,
-      headers: { 'User-Agent': 'Nadia/1.0 (kontak: amarkasabawana@gmail.com)' },
+      headers: { 'User-Agent': OSM_UA },
     });
     clearTimeout(t);
     if (!r.ok) return null;
@@ -660,64 +1057,138 @@ async function geocodePlace(text) {
     return { name: (p.display_name || q).split(',')[0], address: p.display_name || '', lat: parseFloat(p.lat), lon: parseFloat(p.lon) };
   } catch (e) { console.error('Geocode gagal:', e.message); return null; }
 }
-
-async function mapsPlace(query, location) {
+function _parseCoords(text) {
+  const m = String(text || '').trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon };
+}
+// Pencarian kategori/terdekat dari data terbuka OSM. center: {lat,lon};
+// centerDesc/distFrom untuk kalimat hasil yang jujur soal titik acuannya.
+async function mapsNearbyCategory(detected, center, centerDesc, distFrom) {
+  const label = detected.category ? detected.category.label : detected.generic;
+  const radii = [3000, 5000, 10000, 20000];
+  let places = [];
+  let usedRadius = radii[radii.length - 1];
+  if (detected.category) {
+    let endpoint = null;
+    for (const radius of radii) {
+      usedRadius = radius;
+      let raw = null;
+      if (endpoint) raw = await _overpassCategory(detected.category, center, radius, endpoint);
+      else {
+        for (const ep of OVERPASS_ENDPOINTS) {
+          raw = await _overpassCategory(detected.category, center, radius, ep);
+          if (raw) { endpoint = ep; break; }
+        }
+        if (!raw) break; // semua endpoint gagal -> cadangan Photon
+      }
+      places = _dedupePlaces(raw || []);
+      if (places.length >= 4) break;
+    }
+    if (!places.length) {
+      // Cadangan Photon dengan saringan tag OSM yang sama (selector satu tag).
+      const osmTags = [];
+      for (const sel of detected.category.selectors) {
+        if (sel.tags && sel.tags.length === 1 && !sel.nameRegex) osmTags.push(sel.tags[0][0] + ':' + sel.tags[0][1]);
+      }
+      if (osmTags.length) {
+        for (const radius of [5000, 10000, 20000]) {
+          usedRadius = radius;
+          places = _dedupePlaces(await _photonSearch(label, center, radius, osmTags));
+          if (places.length) break;
+        }
+      }
+    }
+  } else {
+    // Kategori generik belum terpetakan: Photon dibatasi wilayah + saringan.
+    for (const radius of [5000, 10000, 20000]) {
+      usedRadius = radius;
+      places = _dedupePlaces(await _photonSearch(detected.generic, center, radius, null));
+      if (places.length) break;
+    }
+  }
+  if (!places.length) {
+    return `Tidak menemukan ${label} dalam radius 20 km ${centerDesc} di data terbuka OpenStreetMap. Data peta terbuka bisa belum lengkap di daerah itu. Katakan terus terang belum ketemu di peta terbuka, dan bila Chandra mau, cari juga lewat web_search. Jangan mengarang nama tempat atau alamat.`;
+  }
+  console.log(`[maps] kategori "${label}" ${centerDesc} -> ${places.length} hasil (radius ${usedRadius} m)`);
+  return _formatPlaces(places, label.charAt(0).toUpperCase() + label.slice(1), centerDesc, distFrom, usedRadius);
+}
+// Tempat bernama dari Nominatim (data terbuka OSM). Jalan (highway)
+// disaring kecuali memang mencari jalan, supaya "dokter" tidak pernah
+// dijawab "Jalan Dokter Wahidin" lagi.
+async function mapsNamedPlace(query, location) {
   const q = [query, location].filter(Boolean).join(' ').trim().slice(0, 200);
   if (!q) return 'Tidak ada nama tempat yang dicari.';
-  // 0) Serper Places — data Google Maps
-  if (process.env.SERPER_API_KEY) {
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 12000);
-      const r = await fetch('https://google.serper.dev/places', {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'X-API-KEY': process.env.SERPER_API_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q, gl: 'id', hl: 'id' }),
-      });
-      clearTimeout(t);
-      if (r.ok) {
-        const j = await r.json();
-        const places = (j.places || []).slice(0, 3).map((p) => {
-          const bits = [`${p.title}`];
-          if (p.address) bits.push(`Alamat: ${p.address}`);
-          if (p.rating) bits.push(`Rating: ${p.rating}/5${p.ratingCount ? ` dari ${p.ratingCount} ulasan` : ''}`);
-          if (p.phoneNumber) bits.push(`Telepon: ${p.phoneNumber}`);
-          if (p.website) bits.push(`Website: ${p.website}`);
-          if (p.latitude && p.longitude) bits.push(`Lokasi: ${p.latitude}, ${p.longitude} — https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}`);
-          return '- ' + bits.join(' | ');
-        });
-        if (places.length) return `Tempat yang ditemukan di Google Maps untuk "${q}":\n` + places.join('\n');
-      } else {
-        console.error('Serper Places gagal:', r.status);
-      }
-    } catch (e) { console.error('Serper Places gagal:', e.message); }
-  }
-  // 1) Fallback: OpenStreetMap Nominatim
+  const wantStreet = /\b(jalan|jl\.?|gang)\b/i.test(q);
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 10000);
-    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=3&q=' + encodeURIComponent(q), {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=5&q=' + encodeURIComponent(q), {
       signal: ctrl.signal,
-      headers: { 'User-Agent': 'Nadia/1.0 (kontak: amarkasabawana@gmail.com)' },
+      headers: { 'User-Agent': OSM_UA },
     });
     clearTimeout(t);
     if (r.ok) {
       const j = await r.json();
-      const hits = (j || []).map((p) => {
-        const name = (p.display_name || '').split(',')[0];
-        const extra = p.extratags || {};
-        const bits = [name, `Alamat: ${p.display_name || ''}`];
-        if (extra.opening_hours) bits.push(`Jam buka: ${extra.opening_hours}`);
-        if (extra.phone) bits.push(`Telepon: ${extra.phone}`);
-        if (extra.website) bits.push(`Website: ${extra.website}`);
-        bits.push(`Lokasi: ${p.lat}, ${p.lon} — https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`);
-        return '- ' + bits.join(' | ');
-      });
-      if (hits.length) return `Tempat yang ditemukan (OpenStreetMap) untuk "${q}":\n` + hits.join('\n');
+      const hits = (j || [])
+        .filter((p) => wantStreet || (p.category !== 'highway' && p.class !== 'highway'))
+        .slice(0, 3)
+        .map((p) => {
+          const name = (p.display_name || '').split(',')[0];
+          const extra = p.extratags || {};
+          const bits = [name, `Alamat: ${p.display_name || ''}`];
+          if (extra.opening_hours) bits.push(`Jam buka: ${extra.opening_hours}`);
+          if (extra.phone || extra['contact:phone']) bits.push(`Telepon: ${extra.phone || extra['contact:phone']}`);
+          if (extra.website || extra['contact:website']) bits.push(`Website: ${extra.website || extra['contact:website']}`);
+          bits.push(`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`);
+          return '- ' + bits.join(' | ');
+        });
+      if (hits.length) return `Tempat yang ditemukan (data terbuka OpenStreetMap) untuk "${q}":\n` + hits.join('\n');
     }
   } catch (e) { console.error('Nominatim gagal:', e.message); }
-  return `Tidak menemukan tempat "${q}".`;
+  return `Tidak menemukan tempat "${q}" di data terbuka OpenStreetMap. Katakan terus terang tidak menemukan — jangan mengarang alamat atau jam buka.`;
+}
+async function mapsPlace(query, location, args, ctx) {
+  const q = String(query || '').trim().slice(0, 200);
+  if (!q) return 'Tidak ada tempat yang dicari.';
+  const detected = detectPlaceCategory(q, args && args.category, location);
+  if (!detected) return mapsNamedPlace(q, location);
+  const label = detected.category ? detected.category.label : detected.generic;
+  // Titik acuan berurutan: koordinat eksplisit argumen -> koordinat di
+  // location -> kota/daerah yang disebutkan -> GPS terakhir HP Chandra
+  // (ctx.ws._loc, diteruskan otomatis untuk jalur normal/Groq/Live).
+  let center = null, centerDesc = '', distFrom = 'lokasimu';
+  const argLat = args && typeof args.lat === 'number' ? args.lat : null;
+  const argLon = args && typeof args.lon === 'number' ? args.lon : null;
+  if (argLat !== null && argLon !== null && Math.abs(argLat) <= 90 && Math.abs(argLon) <= 180) {
+    center = { lat: argLat, lon: argLon }; centerDesc = 'dari titik koordinat yang disebutkan'; distFrom = 'titik itu';
+  }
+  if (!center) {
+    const locCoords = _parseCoords(location);
+    if (locCoords) { center = locCoords; centerDesc = 'dari titik koordinat yang disebutkan'; distFrom = 'titik itu'; }
+  }
+  const area = String(location && !_parseCoords(location) ? location : (detected.area || '')).trim();
+  if (!center && area) {
+    const g = await geocodePlace(/indonesia/i.test(area) ? area : area + ', Indonesia');
+    if (g) { center = { lat: g.lat, lon: g.lon }; centerDesc = `di sekitar ${g.name}`; distFrom = `titik tengah ${g.name}`; }
+  }
+  if (!center && ctx && ctx.ws && ctx.ws._loc) {
+    center = { lat: ctx.ws._loc.lat, lon: ctx.ws._loc.lon };
+    centerDesc = 'dari lokasimu';
+    distFrom = 'lokasimu';
+    const ageMs = ctx.ws._locAt ? Date.now() - ctx.ws._locAt : 0;
+    if (ageMs > 30 * 60 * 1000) centerDesc = 'dari lokasi terakhir yang dikirim HP-mu (sudah agak lama; ketuk tombol 📍 Lokasi untuk memperbarui)';
+  }
+  if (!center) {
+    if (area) {
+      // Daerah disebutkan tapi tidak ketemu di peta: coba nama tempat biasa.
+      return mapsNamedPlace(q, area);
+    }
+    return `Belum bisa mencari ${label} terdekat karena lokasi GPS Chandra belum diterima server dan kota/daerahnya tidak disebutkan. Sampaikan ke Chandra: ketuk tombol 📍 Lokasi di aplikasi supaya lokasimu terkirim, lalu tanya lagi — atau sebutkan kota/daerahnya. Jangan mengarang nama tempat.`;
+  }
+  return mapsNearbyCategory(detected, center, centerDesc, distFrom);
 }
 
 // Satu langkah belokan dari OSRM diubah jadi kalimat petunjuk Bahasa Indonesia.
@@ -1064,7 +1535,8 @@ async function runToolCall(toolName, args, ctx) {
   try {
     if (isDeviceTool(toolName)) return await executeDeviceTool(toolName, args || {}, ctx || {});
     if (toolName === 'web_search') return await webSearch(String((args || {}).query || ''));
-    if (toolName === 'maps_place') return await mapsPlace(String((args || {}).query || ''), String((args || {}).location || ''));
+    if (toolName === 'open_data_search') return await openDataSearch(String((args || {}).query || ''), String((args || {}).kind || ''));
+    if (toolName === 'maps_place') return await mapsPlace(String((args || {}).query || ''), String((args || {}).location || ''), args || {}, ctx || {});
     if (toolName === 'maps_route') return await mapsRoute(String((args || {}).from || ''), String((args || {}).to || ''));
     // Nama tak dikenal TIDAK boleh jatuh ke web_search (dulu begitu):
     // perintah perangkat yang salah nama bisa berubah jadi pencarian.
@@ -2627,6 +3099,7 @@ wss.on('connection', (ws) => {
         // tag lokasi ditempel di sini sebelum runTurn.
         if (msg.type === 'location' && typeof msg.lat === 'number' && typeof msg.lon === 'number') {
           ws._loc = { lat: msg.lat, lon: msg.lon };
+          ws._locAt = Date.now();
           return;
         }
         // Frame kamera terakhir (pratinjau/mode lihat; hanya memori koneksi,
