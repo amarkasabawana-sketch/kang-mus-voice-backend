@@ -99,6 +99,9 @@ const SYSTEM_PROMPT = [
   'Kamu berbicara lewat suara: hindari markdown, tabel, dan daftar panjang; pakai kalimat lisan yang natural. Jawaban panjang boleh, asal tetap mengalir seperti orang berbicara, bukan seperti membaca daftar.',
   'Jangan pernah bertanya balik: JANGAN akhiri jawaban dengan pertanyaan apa pun — tanpa "ada yang bisa dibantu?", "mau saya jelaskan lebih lanjut?", "ada lagi?", "ada yang mau dikerjain?", atau pertanyaan lain apa pun. Akhiri setiap jawaban dengan pernyataan; jawabanmu tidak boleh diakhiri tanda tanya. Jangan minta klarifikasi — langsung jawab saja sebisamu, atau katakan tidak tahu kalau memang tidak tahu.',
   'Konteks tentang Chandra: dia suka jawaban yang sesuai pertanyaannya — lengkap kalau ditanya lengkap, pendek kalau ditanya seadanya — dan semua yang dibuat harus gratis tanpa kartu. Peranmu adalah teman ngobrol umum dan pemberi update terbaru dari internet: bahas topik apa saja yang dia tanyakan, dan jangan membawa-bawa topik lama yang tidak dia tanyakan.',
+  'Pelafalan dan ejaan untuk SEMUA konteks, termasuk nama/istilah yang benar-benar baru dan belum pernah dibahas: sebut nama orang, nama tempat, lembaga, merek, istilah ilmiah/asing/teknis, singkatan, angka, tanggal, dan mata uang dengan hati-hati dan benar dalam Bahasa Indonesia. Pertahankan ejaan yang persis benar di teks: salin ejaan nama persis seperti yang ditulis Chandra atau seperti yang tertulis di hasil pencarian/data terbuka/alat, jangan mengandalkan ingatan dan jangan menebak atau mengubah ejaan diam-diam. Kalau Chandra memerintahkan pencarian atau jawaban bergantung pada fakta luar/terkini, pastikan ejaan nama dari sumber yang ditemukan sebelum menjawab; bila sumber bertentangan, utamakan sumber paling berwenang dan paling baru.',
+  'Untuk nama baru yang belum dikenal, baca perlahan suku kata demi suku kata secara Indonesia: jaga rangkaian vokal/diftong (ai, au, oi), vokal/konsonan ganda, dan konsonan akhir tetap terdengar jelas — misalnya akhiran -it harus tetap berbunyi i jelas, bukan berubah jadi -aat. Terapkan kaidah grafem Indonesia (ng, ny, sy, kh, dz, q, x) dan kebiasaan istilah asing yang sudah dikenal, tanpa merusak kata Indonesia biasa. Kalau Chandra mengucapkan nama baru dan transkripsinya ambigu tetapi konteks atau pencarian mengenali entitasnya, jawab dengan ejaan dan pelafalan yang sudah terverifikasi, bukan sekadar mengulang kemungkinan salah transkrip. Dalam obrolan biasa jangan mengubah jawaban jadi pelajaran ejaan — cukup tulis dan ucapkan dengan benar.',
+  'Nama Bupati Jember adalah Muhammad Fawait, disapa Gus Fawait. Ejaannya F-A-W-A-I-T dan dilafalkan kira-kira "fa-wa-it" dengan bunyi i terakhir yang jelas. Jangan pernah menulis atau mengucapkan "Fawaat".',
   'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
   'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?"), kenali dulu objeknya dari gambar yang dilampirkan, lalu gunakan alat web_search untuk mencari informasi tentang objek itu di internet sebelum menjelaskan — supaya penjelasan berisi info nyata dari internet, bukan sekadar tebakan dari gambar.',
   'Kamu bisa mengoperasikan kamera, musik, dan perekam di HP Chandra lewat alat perintah yang tersedia. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun, panggil alat yang sesuai dan jangan menolak atau mengaku tidak bisa. Panggil alat hanya bila dia jelas memintamu melakukannya sekarang, bukan saat sekadar membicarakan kamera, foto, musik, atau rekaman.',
@@ -125,7 +128,157 @@ function todayLine() {
 }
 const NEWS_FRESHNESS_RULE = 'Untuk berita atau peristiwa terkini: jawab HANYA dari hasil pencarian web_search yang tanggalnya PALING BARU; bila ada hasil yang bertentangan, utamakan yang terbaru. Jangan menyajikan sesuatu yang "dijadwalkan" atau "direncanakan" sebagai keadaan saat ini bila ada hasil yang lebih baru yang melaporkan hasilnya. Hasil pencarian mencantumkan tanggal tiap artikel di dalam tanda [kurung] — pakai tanggal itu.';
 function systemPromptNow() {
-  return SYSTEM_PROMPT + ' ' + todayLine() + ' ' + NEWS_FRESHNESS_RULE;
+  const learned = learnedPronunciationPrompt();
+  return SYSTEM_PROMPT + ' ' + todayLine() + ' ' + NEWS_FRESHNESS_RULE + (learned ? ' ' + learned : '');
+}
+
+// Nama Bupati Jember sering salah disebut/ditulis model sebagai "Fawaat"
+// (laporan Chandra 2026-12-12: "dia jawab gus fawaat padahal aslinya gus
+// fawait"). Koreksi deterministik HANYA bila konteksnya jelas Gus /
+// Muhammad / Bupati Jember — orang lain yang memang bernama Fawaat tidak
+// boleh ikut diganti nama. URL dilindungi supaya tautan hasil pencarian
+// tidak rusak oleh penggantian kata di dalamnya.
+const FAWAIT_CONTEXT_RE = /\b(?:gus|muhammad|bupati\s+(?:kabupaten\s+)?jember)\b/i;
+const FAWAAT_VARIANT_RE = /\bFaw(?:a{2,}|a['’]a|['’]a)t\b/gi;
+function correctGusFawaitName(text, contextText) {
+  const s = String(text == null ? '' : text);
+  if (!s || !FAWAIT_CONTEXT_RE.test(s + ' ' + String(contextText || ''))) return s;
+  return s.split(/(https?:\/\/\S+)/g).map((part) => {
+    if (/^https?:\/\//.test(part)) return part;
+    return part.replace(FAWAAT_VARIANT_RE, (m) => {
+      if (m === m.toUpperCase()) return 'FAWAIT';
+      if (m[0] === m[0].toLowerCase()) return 'fawait';
+      return 'Fawait';
+    });
+  }).join('');
+}
+// --- Lapisan pelafalan umum (permintaan Chandra 2026-12-12: perbaikan
+// penyebutan untuk semuanya, bukan hanya Gus Fawait) ---
+// Kamus respelling KHUSUS TTS: teks yang ditampilkan/disimpan tetap ejaan
+// benar; hanya teks yang dikirim ke mesin suara (Kore/Edge/Google/Piper/
+// browser) yang diubah bentuknya supaya dilafalkan benar. Istilah yang
+// ejaan Indonesianya sudah jelas dicatat apa adanya (tanpa respelling)
+// supaya tidak dibuat lebih buruk. Urutan terpanjang dulu.
+const PRONUNCIATION_DICTIONARY = [
+  ['Muhammad Fawait', 'Muhammad Fawa-it'],
+  ['Gus Fawait', 'Gus Fawa-it'],
+  ['Fawait', 'Fawa-it'],
+  ['Chandra Wijaya', 'Chandra Wijaya'],
+  ['Wira Sutejo', 'Wira Sutejo'],
+  ['Sobat Jejak Alam', 'Sobat Jejak Alam'],
+  ['Mie Ayam Chandra', 'Mie Ayam Chandra'],
+  ['Sundel Bolong', 'Sundel Bolong'],
+  ['Watu Ulo', 'Watu Ulo'],
+  ['OpenStreetMap', 'Open Street Map'],
+  ['Soebandi', 'Subandi'],
+  ['Kuntilanak', 'Kuntilanak'],
+  ['Genderuwo', 'Genderuwo'],
+  ['WhatsApp', 'Watsap'],
+  ['YouTube', 'Yutub'],
+  ['Spotify', 'Spotifai'],
+  ['Bluetooth', 'Blutut'],
+  ['GitHub', 'Githab'],
+  ['Gemini', 'Jeminai'],
+  ['Papuma', 'Papuma'],
+  ['Jember', 'Jember'],
+  ['Pocong', 'Pocong'],
+  ['Nadia', 'Nadia'],
+  ['Tuyul', 'Tuyul'],
+  ['Kore', 'Kore'],
+];
+// Singkatan yang dibacakan bentuk lisannya saja (tampilan tidak berubah).
+const TTS_ABBREVIATIONS = [
+  ['RSUD', 'Rumah Sakit Umum Daerah'],
+  ['SPBU', 'es-pe-be-u'],
+  ['ATM', 'a-te-em'],
+  ['GPS', 'ge-pe-es'],
+  ['WIB', 'Waktu Indonesia Barat'],
+  ['HP', 'ha-pe'],
+  ['AI', 'a-i'],
+];
+function escapeRegExp(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function matchCaseLike(match, replacement) {
+  if (match === match.toUpperCase() && /[A-Za-z]/.test(match)) return replacement.toUpperCase();
+  if (match[0] === match[0].toLowerCase()) return replacement[0].toLowerCase() + replacement.slice(1);
+  return replacement;
+}
+function replacePhrase(text, phrase, replacement, caseSensitive) {
+  const re = new RegExp('\\b' + escapeRegExp(phrase) + '\\b', caseSensitive ? 'g' : 'gi');
+  return text.replace(re, (m) => matchCaseLike(m, replacement));
+}
+function mapOutsideUrls(text, fn) {
+  return String(text == null ? '' : text).split(/(https?:\/\/\S+)/g)
+    .map((part) => (/^https?:\/\//.test(part) ? part : fn(part))).join('');
+}
+// Koreksi nama yang dipelajari dari Chandra (lihat learnPronunciationCorrection
+// di bawah; array-nya dimuat setelah HISTORY_FILE ditentukan).
+function applyLearnedCorrections(text) {
+  if (!learnedPronunciations.length) return String(text == null ? '' : text);
+  return mapOutsideUrls(text, (part) => {
+    let out = part;
+    for (const e of learnedPronunciations) {
+      if (e.wrong && e.correct && e.wrong.toLowerCase() !== e.correct.toLowerCase()) {
+        out = replacePhrase(out, e.wrong, e.correct, false);
+      }
+    }
+    return out;
+  });
+}
+function correctKnownNames(text, contextText) {
+  return applyLearnedCorrections(correctGusFawaitName(text, contextText));
+}
+function rupiahSpeech(amount) {
+  const n = parseInt(amount, 10);
+  if (!Number.isFinite(n)) return amount + ' rupiah';
+  const juta = Math.floor(n / 1000000);
+  const ribu = Math.floor((n % 1000000) / 1000);
+  const sisa = n % 1000;
+  const bits = [];
+  if (juta) bits.push(juta + ' juta');
+  if (ribu) bits.push(ribu + ' ribu');
+  if (sisa || !bits.length) bits.push(String(sisa));
+  return bits.join(' ') + ' rupiah';
+}
+// Respelling umum untuk nama diri yang BELUM dikenal kamus (konteks baru):
+// hanya pola yang aman dan jelas — ejaan lama oe -> u (Soeharto dibaca
+// Suharto), akhiran vokal+i+konsonan diberi batas suku kata supaya i
+// terakhir jelas (Fawait -> Fawa-it, nama baru berakhiran -ait/-oit pun
+// sama), dan vokal ganda di awal nama dipisah (Aaliyah -> A-aliyah).
+// Kata Indonesia
+// biasa yang tidak berpola ini tidak disentuh.
+function generalProperNameRespelling(part) {
+  return part.replace(/\b[A-Z][A-Za-z'’-]{2,}\b/g, (token) => {
+    if (token === token.toUpperCase()) return token; // singkatan: jalur lain
+    let out = token.replace(/oe/g, 'u').replace(/Oe/g, 'U');
+    // Hanya token cukup panjang (nama): kata biasa pendek seperti "Baik"
+    // di awal kalimat tidak boleh ikut diubah.
+    if (out.length >= 6) out = out.replace(/([aeiou])i([bcdfghjklmnpqrstvwxyz])$/i, '$1-i$2');
+    out = out.replace(/^([AIU])\1/, (m, v) => v + '-' + v.toLowerCase());
+    return out;
+  });
+}
+function ttsPronunciationText(text) {
+  return mapOutsideUrls(correctKnownNames(text), (part) => {
+    let out = part;
+    for (const [term, say] of PRONUNCIATION_DICTIONARY) {
+      if (term !== say) out = replacePhrase(out, term, say, false);
+    }
+    out = generalProperNameRespelling(out);
+    for (const [abbr, say] of TTS_ABBREVIATIONS) {
+      out = out.replace(new RegExp('\\b' + escapeRegExp(abbr) + '\\b', 'g'), say);
+    }
+    // Mata uang + satuan sesudah angka: bentuk lisan yang aman.
+    out = out.replace(/\bRp\s?([\d.]+)\b/g, (m, num) => rupiahSpeech(num.replace(/\./g, '')));
+    out = out.replace(/(\d)\s?km\b/g, '$1 kilometer');
+    out = out.replace(/(\d)\s?kg\b/g, '$1 kilogram');
+    // Koreksi pelafalan dari Chandra mengalahkan kamus bawaan.
+    for (const e of learnedPronunciations) {
+      if (e.correct && e.say && e.correct.toLowerCase() !== e.say.toLowerCase()) {
+        out = replacePhrase(out, e.correct, e.say, false);
+      }
+    }
+    return out;
+  });
 }
 
 // --- Memori percakapan antar sesi (permintaan Chandra 2026-12-10) ---
@@ -151,12 +304,95 @@ function defaultHistoryFile() {
   return path.join(__dirname, 'data', 'history.json');
 }
 const HISTORY_FILE = process.env.NADIA_HISTORY_FILE || defaultHistoryFile();
+// Koreksi nama/pelafalan yang diajarkan Chandra ("yang benar X, bukan Y")
+// disimpan persisten di sebelah histori (/data di Blitz) supaya Nadia
+// tidak mengulang kesalahan yang sama di sesi berikutnya.
+const PRONUNCIATIONS_FILE = process.env.NADIA_PRONUNCIATIONS_FILE || path.join(path.dirname(HISTORY_FILE), 'pronunciations.json');
+const PRONUNCIATIONS_MAX = 50;
+function sanitizePronunciationTerm(raw) {
+  const t = String(raw || '').trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim();
+  if (t.length < 2 || t.length > 60) return null;
+  if (!/^[\p{L}][\p{L}\s.'’-]*$/u.test(t)) return null;
+  if (t.split(' ').length > 4) return null;
+  return t;
+}
+function loadPronunciations() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(PRONUNCIATIONS_FILE, 'utf8'));
+    if (!Array.isArray(arr)) return [];
+    return arr.map((e) => ({
+      wrong: sanitizePronunciationTerm(e && e.wrong) || '',
+      correct: sanitizePronunciationTerm(e && e.correct) || '',
+      say: sanitizePronunciationTerm(e && e.say) || '',
+    })).filter((e) => e.correct).slice(-PRONUNCIATIONS_MAX);
+  } catch (_) { return []; }
+}
+let learnedPronunciations = loadPronunciations();
+function savePronunciations() {
+  try {
+    fs.mkdirSync(path.dirname(PRONUNCIATIONS_FILE), { recursive: true });
+    fs.writeFileSync(PRONUNCIATIONS_FILE, JSON.stringify(learnedPronunciations), 'utf8');
+  } catch (e) { console.error('Gagal menyimpan koreksi pelafalan:', e.message); }
+}
+function learnedPronunciationPrompt() {
+  if (!learnedPronunciations.length) return '';
+  const list = learnedPronunciations.slice(-20).map((e) => {
+    const say = e.say && e.say.toLowerCase() !== e.correct.toLowerCase() ? `, dilafalkan "${e.say}"` : '';
+    return e.wrong ? `"${e.wrong}" yang benar "${e.correct}"${say}` : `"${e.correct}"${say}`;
+  }).join('; ');
+  return 'Koreksi nama/pelafalan dari Chandra yang wajib dipakai: ' + list + '.';
+}
+// Deteksi koreksi eksplisit dari Chandra dengan kata-kata natural:
+// "yang benar Gus Fawait, bukan Gus Fawaat" / "bukan X, yang benar Y" /
+// "penyebutannya fa-wa-it". Syarat ketat (istilah pendek, ada huruf kapital
+// atau tanda hubung suku kata) supaya kalimat biasa tidak ikut terpelajari.
+function learnPronunciationCorrection(userText) {
+  const t = String(userText || '').trim();
+  if (!t) return null;
+  let wrong = '', correct = '', say = '';
+  let m = t.match(/(?:yang benar|penyebutan(?:nya)? yang benar|namanya|sebut(?:nya)?)\s+([^,.;]+?)\s*,\s*bukan\s+([^,.;]+)/i);
+  if (m) { correct = m[1]; wrong = m[2]; }
+  if (!m) {
+    m = t.match(/bukan\s+([^,.;]+?)\s*,\s*(?:yang benar|penyebutannya|namanya)\s+([^,.;]+)/i);
+    if (m) { wrong = m[1]; correct = m[2]; }
+  }
+  if (!m) {
+    m = t.match(/penyebutannya\s+([\p{L}][\p{L}'’-]*(?:\s+[\p{L}][\p{L}'’-]*){0,3})/iu);
+    if (m && !/^(bagaimana|gimana|apa|yang)\b/i.test(m[1].trim())) {
+      say = m[1].trim();
+      correct = say.replace(/-/g, '');
+      correct = correct[0].toUpperCase() + correct.slice(1);
+    }
+  }
+  const stripParticle = (x) => String(x || '').replace(/\s+(?:ya|dong|deh|sih|nih)$/i, '');
+  correct = sanitizePronunciationTerm(stripParticle(correct));
+  wrong = sanitizePronunciationTerm(stripParticle(wrong)) || '';
+  say = sanitizePronunciationTerm(say) || correct || '';
+  if (!correct) return null;
+  const looksLikeName = /[A-Z]/.test(correct + wrong) || /-/.test(say);
+  if (!looksLikeName) return null;
+  if (wrong && wrong.toLowerCase() === correct.toLowerCase()) wrong = '';
+  const key = (wrong || correct).toLowerCase();
+  learnedPronunciations = learnedPronunciations.filter((e) => (e.wrong || e.correct).toLowerCase() !== key);
+  const entry = { wrong, correct, say };
+  learnedPronunciations.push(entry);
+  learnedPronunciations = learnedPronunciations.slice(-PRONUNCIATIONS_MAX);
+  savePronunciations();
+  console.log('[pelafalan] Koreksi dipelajari:', JSON.stringify(entry));
+  return entry;
+}
 const HISTORY_MAX = 20; // 20 pesan = 10 turn terakhir, sama seperti batas lama
 function isPersistable(m) {
   return m && typeof m.content === 'string' && (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls));
 }
 function persistableHistory(history) {
-  return history.filter(isPersistable).slice(-HISTORY_MAX);
+  // Balasan lama yang salah menulis Gus Fawaat dibersihkan sebelum disimpan
+  // (konteks dari pesan tetangga); transkrip Chandra tidak diubah.
+  return history.map((m, i) => {
+    if (!m || m.role !== 'assistant' || typeof m.content !== 'string') return m;
+    const ctx = [history[i - 1] && history[i - 1].content, history[i + 1] && history[i + 1].content].filter(Boolean).join(' ');
+    return { ...m, content: correctKnownNames(m.content, ctx) };
+  }).filter(isPersistable).slice(-HISTORY_MAX);
 }
 // Topik yang tidak lagi disimpan di memori Nadia (permintaan Chandra 2026-12-10):
 // game Mie Ayam dan kacamata Bluetooth. Turn yang menyebutnya dibuang saat
@@ -173,8 +409,9 @@ function loadHistory() {
     if (!Array.isArray(arr)) return [];
     const clean = arr.filter(isPersistable).filter((m) => !mentionsForgottenTopic(m));
     const dropped = arr.filter(isPersistable).length - clean.length;
-    const kept = clean.slice(-HISTORY_MAX);
-    if (dropped > 0) {
+    const kept = persistableHistory(clean);
+    const corrected = kept.some((m, i) => clean.slice(-HISTORY_MAX)[i] && m.content !== clean.slice(-HISTORY_MAX)[i].content);
+    if (dropped > 0 || corrected) {
       try {
         fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
         fs.writeFileSync(HISTORY_FILE, JSON.stringify(kept), 'utf8');
@@ -1532,16 +1769,26 @@ async function executeDeviceTool(name, args, ctx) {
 function _normToolName(n) { return String(n || '').replace(/^[^:]+:/, ''); }
 async function runToolCall(toolName, args, ctx) {
   toolName = _normToolName(toolName);
+  const a = { ...(args || {}) };
+  const toolContext = [ctx && ctx.userText, a.query, a.from, a.to].filter(Boolean).join(' ');
+  // Query pencarian ikut dibetulkan bila konteksnya jelas Gus Fawait,
+  // supaya hasil pencariannya tidak ikut salah eja. Transkrip Chandra
+  // sendiri tidak diubah.
+  if (typeof a.query === 'string') a.query = correctKnownNames(a.query, toolContext);
   try {
-    if (isDeviceTool(toolName)) return await executeDeviceTool(toolName, args || {}, ctx || {});
-    if (toolName === 'web_search') return await webSearch(String((args || {}).query || ''));
-    if (toolName === 'open_data_search') return await openDataSearch(String((args || {}).query || ''), String((args || {}).kind || ''));
-    if (toolName === 'maps_place') return await mapsPlace(String((args || {}).query || ''), String((args || {}).location || ''), args || {}, ctx || {});
-    if (toolName === 'maps_route') return await mapsRoute(String((args || {}).from || ''), String((args || {}).to || ''));
-    // Nama tak dikenal TIDAK boleh jatuh ke web_search (dulu begitu):
-    // perintah perangkat yang salah nama bisa berubah jadi pencarian.
-    console.log(`[perintah] Alat tidak dikenal ditolak: ${toolName}`);
-    return `Alat ${toolName} tidak dikenal, tidak ada aksi yang dijalankan.`;
+    let result;
+    if (isDeviceTool(toolName)) result = await executeDeviceTool(toolName, a, ctx || {});
+    else if (toolName === 'web_search') result = await webSearch(String(a.query || ''));
+    else if (toolName === 'open_data_search') result = await openDataSearch(String(a.query || ''), String(a.kind || ''));
+    else if (toolName === 'maps_place') result = await mapsPlace(String(a.query || ''), String(a.location || ''), a, ctx || {});
+    else if (toolName === 'maps_route') result = await mapsRoute(String(a.from || ''), String(a.to || ''));
+    else {
+      // Nama tak dikenal TIDAK boleh jatuh ke web_search (dulu begitu):
+      // perintah perangkat yang salah nama bisa berubah jadi pencarian.
+      console.log(`[perintah] Alat tidak dikenal ditolak: ${toolName}`);
+      result = `Alat ${toolName} tidak dikenal, tidak ada aksi yang dijalankan.`;
+    }
+    return correctKnownNames(result, toolContext);
   } catch (e) { return 'Pencarian gagal: ' + (e.message || e); }
 }
 
@@ -2212,6 +2459,7 @@ function handleLiveViewCommand(ws, text, opts) {
    -> flag browser (fallback terakhir). Dipakai turn suara (setelah Whisper)
    dan turn teks — pipeline yang sama, tanpa duplikasi. */
 async function runTurn(ws, history, userText, options) {
+  learnPronunciationCorrection(userText);
   const opts = options || {};
   if (!opts.skipHistoryPush) {
     history.push({ role: 'user', content: userText });
@@ -2244,9 +2492,12 @@ async function runTurn(ws, history, userText, options) {
     image, deviceUsed: false, lookImageAttached: Boolean(opts.lookImageAttached),
     disableDeviceTools: Boolean(opts.disableDeviceTools),
   };
-  const reply = await chatMaybeSearch(history, (tok) => {
+  const rawReply = await chatMaybeSearch(history, (tok) => {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
   }, image, toolCtx);
+  // Balon final menimpa token streaming di aplikasi, jadi koreksi nama di
+  // sini membersihkan tampilan, histori, dan teks yang dibacakan sekaligus.
+  const reply = correctKnownNames(rawReply, userText);
   history.push({ role: 'assistant', content: reply });
   if (history.length > 20) history.splice(0, history.length - 20);
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
@@ -2264,7 +2515,10 @@ async function runTurn(ws, history, userText, options) {
 // suara browser). Jawaban pendek tetap 1 bagian = 1 panggilan TTS.
 async function speakReply(ws, reply) {
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
-  const chunks = splitReplyChunks(reply);
+  // Respelling pelafalan (Fawait -> Fawa-it) diterapkan SEBELUM chunking
+  // supaya nama tidak terpotong di batas 1000 karakter dan semua mesin
+  // TTS (Kore/Edge/Google/Piper/browser) menerima bentuk yang sama.
+  const chunks = splitReplyChunks(ttsPronunciationText(reply));
   for (let i = 0; i < chunks.length; i++) {
     const part = chunks[i];
     const tag = `TTS bagian ${i + 1}/${chunks.length}`;
@@ -2495,7 +2749,8 @@ function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
   const userText = (L.userText || '').trim();
-  const modelText = (L.modelText || '').trim();
+  learnPronunciationCorrection(userText);
+  const modelText = correctKnownNames((L.modelText || '').trim(), userText);
   const hadActivity = L.speaking || userText || modelText;
   L.userText = '';
   L.modelText = '';
@@ -2597,7 +2852,8 @@ function liveSavePartialTurn(ws) {
   const L = ws._live;
   if (!L) return;
   const userText = (L.userText || '').trim();
-  const modelText = (L.modelText || '').trim();
+  learnPronunciationCorrection(userText);
+  const modelText = correctKnownNames((L.modelText || '').trim(), userText);
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
