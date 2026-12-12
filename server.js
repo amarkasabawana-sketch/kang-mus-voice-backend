@@ -402,7 +402,7 @@ const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'look_and_answer',
-    description: 'Lihat lewat kamera HP Chandra lalu jelaskan apa yang terlihat. Panggil HANYA bila Chandra memintamu melihat sesuatu di sekitarnya dan memberitahu apa itu, dengan kata-kata apa pun, misalnya "kamu lihat itu apa", "ini apa", "coba lihat ini apa", atau "tolong lihatkan benda di depanku". Server akan membuka kamera bila perlu dan melampirkan gambar terbaru; setelah hasil alat ini, kenali objeknya dari gambar, gunakan web_search bila perlu informasi nyata tentang objek itu, lalu jelaskan. Jangan panggil bila dia hanya membicarakan kamera/penglihatan atau bertanya tentang foto yang sudah dilampirkan.',
+    description: 'Lihat lewat kamera HP Chandra lalu jelaskan apa yang terlihat. Panggil HANYA bila Chandra memintamu melihat sesuatu di sekitarnya dan memberitahu apa itu, dengan kata-kata apa pun, misalnya "kamu lihat itu apa", "ini apa", "coba lihat ini apa", atau "tolong lihatkan benda di depanku". Server akan membuka kamera bila perlu dan menyediakan gambar terbaru untukmu; setelah hasil alat ini, kenali objeknya dari gambar, gunakan web_search bila perlu informasi nyata tentang objek itu, lalu jelaskan. Jangan panggil bila dia hanya membicarakan kamera/penglihatan atau bertanya tentang foto yang sudah dilampirkan.',
     parameters: {
       type: 'object',
       properties: { question: { type: 'string', description: 'Pertanyaan Chandra tentang yang harus dilihat, persis atau ringkasannya. Boleh dikosongkan.' } },
@@ -824,6 +824,17 @@ const DEVICE_TOOL_NAMES = new Set([
   'record_audio', 'stop_record_audio', 'play_music',
 ]);
 function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name)); }
+// Keluarga kamera: di Mode Live perintah ini TIDAK menutup sesi — frame
+// kamera mengalir masuk ke sesi Live (video realtime) dan Nadia tetap
+// menjawab dengan suara Kore (permintaan Chandra 2026-12-12: "walaupun
+// kamera terbuka tapi pakai suara nadia live mode tetap hidup, karena
+// gak enak dengarnya" — jawaban lihat lewat rantai TTS lama sering jatuh
+// ke suara cadangan). Rekam video/suara + musik tetap menutup sesi
+// seperti sebelumnya (mic/tab dipakai jalur biasa).
+const LIVE_KEEP_CAMERA_TOOLS = new Set([
+  'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
+  'look_and_answer', 'take_photo',
+]);
 // Daftar alat untuk satu giliran. Saat menjawab pertanyaan lihat yang
 // sudah diorkestrasi server, alat perangkat dimatikan supaya model tidak
 // membuka kamera lagi / memanggil look_and_answer berputar-putar; alat
@@ -852,6 +863,7 @@ async function ensureLookFrame(ws, timeoutMs) {
   const startedAt = Date.now();
   const startSeq = ws._frameSeq || 0;
   ws._liveView = true;
+  setCameraOpen(ws, true);
   ws.send(JSON.stringify({ type: 'start_live_view' }));
   console.log('[perintah] look_and_answer: mulai lihat, menunggu frame pertama');
   while (Date.now() - startedAt < limit) {
@@ -863,8 +875,80 @@ async function ensureLookFrame(ws, timeoutMs) {
   }
   return (ws._frame && (ws._frameSeq || 0) > startSeq) ? ws._frame : null;
 }
-// Eksekusi satu alat perangkat. ctx = konteks giliran {ws, live, provider,
-// userText, image, deviceUsed, lookImageAttached, pendingLookQuestion}.
+// Status kamera menurut server (ws._cameraOpen): true = stream kamera
+// aplikasi terbuka, false = ditutup eksplisit (close_camera/live_off),
+// undefined = belum diketahui (aplikasi lama tanpa pesan camera_open —
+// frame pertama yang tiba dianggap bukti kamera terbuka). Gerbang ini
+// yang menghentikan penerusan frame ke Live setelah kamera ditutup,
+// termasuk frame yang keburu meluncur sebelum perintah tutup tiba.
+function setCameraOpen(ws, open) {
+  if (!ws) return;
+  if (open && ws._cameraOpen !== true) ws._liveFramesSinceOpen = 0;
+  ws._cameraOpen = open;
+}
+// Teruskan satu frame kamera ke sesi Live sebagai video realtime
+// (SDK @google/genai: sendRealtimeInput({video:{data,mimeType}}) —
+// "Use sendRealtimeInput for realtime audio chunks and video frames").
+// Hanya selagi sesi Live aktif dan kamera terbuka; foto eksplisit dari
+// pengguna (force) diteruskan walau panel kamera sudah ditutup, karena
+// gambar itu memang sengaja dikirim untuk dilihat Nadia. Cadence frame
+// tetap 3 detik dari aplikasi (640px JPEG) — sesi audio+video Google
+// jauh lebih pendek dari audio saja, jadi jangan dipercepat; rollover
+// sesi ditangani resumption yang sudah ada.
+function forwardFrameToLive(ws, img, force) {
+  const L = ws && ws._live;
+  if (!L || !L.active || !L.session || L.closedByUser) return false;
+  if (!force && ws._cameraOpen === false) return false;
+  try {
+    const r = L.session.sendRealtimeInput({ video: { data: img, mimeType: 'image/jpeg' } });
+    if (r && typeof r.catch === 'function') r.catch(() => {});
+  } catch (_) { return false; }
+  L.lastFrameForwardedAt = Date.now();
+  L.lastFrameForwardedSeq = ws._frameSeq || 0;
+  ws._liveFramesSinceOpen = (ws._liveFramesSinceOpen || 0) + 1;
+  if (ws._liveFramesSinceOpen === 1 || ws._liveFramesSinceOpen % 10 === 0) {
+    console.log('[live] frame kamera masuk ke sesi Live (#' + ws._liveFramesSinceOpen + ' sejak kamera dibuka)');
+  }
+  return true;
+}
+// look_and_answer di Mode Live: pastikan kamera terbuka, minta frame
+// segar (request_frame), dan tunggu frame itu BENAR-BENAR diteruskan ke
+// sesi Live sebelum hasil tool dikembalikan — urutan ini yang membuat
+// jawaban suara Kore-nya berdasarkan gambar, bukan tebakan. Sesi yang
+// mati/berganti di tengah tunggu menyelesaikan penantian sebagai gagal
+// jujur, tidak menggantung. Mengembalikan true bila ada gambar yang
+// sudah masuk sesi ini untuk dijawab.
+async function ensureLiveLookFrame(ws, L) {
+  if (!ws || ws.readyState !== 1 || !L) return false;
+  const limit = parseInt(process.env.NADIA_LOOK_FRAME_TIMEOUT_MS || '5000', 10) || 5000;
+  const startedAt = Date.now();
+  const startSeq = ws._frameSeq || 0;
+  if (!ws._cameraOpen) {
+    ws._liveView = true;
+    setCameraOpen(ws, true);
+    ws.send(JSON.stringify({ type: 'start_live_view' }));
+    console.log('[perintah] look_and_answer (Live): mulai lihat, menunggu frame masuk ke sesi');
+  }
+  // Minta frame sekarang juga (aplikasi menangkap + mengirim satu frame
+  // seketika) supaya tidak menunggu cadence 3 detik berikutnya.
+  try { ws.send(JSON.stringify({ type: 'request_frame' })); } catch (_) {}
+  while (Date.now() - startedAt < limit) {
+    if (ws.readyState !== 1) return false;
+    if (ws._live !== L || L.closedByUser) return false;
+    if ((L.lastFrameForwardedSeq || 0) > startSeq) {
+      // Jeda singkat supaya token gambar sempat masuk konteks sebelum
+      // hasil tool memicu jawaban.
+      await new Promise((r) => setTimeout(r, 250));
+      return ws._live === L && !L.closedByUser;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  // Frame segar tidak tiba (kamera ditolak/lambat): frame yang sudah
+  // masuk sesi ini selagi kamera masih terbuka tetap sah dijawab.
+  return Boolean(ws._cameraOpen && L.lastFrameForwardedAt && ws._live === L && !L.closedByUser);
+}
+// Eksekusi satu alat perangkat. ctx = konteks giliran {ws, live,
+// liveSession, provider, userText, image, deviceUsed, lookImageAttached}.
 // Paling banyak SATU eksekusi perangkat per giliran: panggilan kedua
 // ditolak tanpa aksi aplikasi. Argumen tidak valid juga tanpa aksi dan
 // tidak menghabiskan jatah (model boleh memperbaiki panggilannya).
@@ -883,13 +967,16 @@ async function executeDeviceTool(name, args, ctx) {
   const done = (result) => { ctx.deviceUsed = true; console.log(`[perintah] ${name}`); return result; };
   switch (name) {
     case 'open_camera':
+      setCameraOpen(ws, true);
       send({ type: 'open_camera' });
       return done('Kamera sudah dibuka di aplikasi. Akui singkat dan hangat, misalnya "Siap, kameranya sudah saya buka, Chandra."');
     case 'close_camera':
+      setCameraOpen(ws, false);
       ws._liveView = false; ws._frame = null; ws._frameFresh = false; ws._frameAt = 0;
       send({ type: 'close_camera' });
       return done('Kamera sudah ditutup dan mode lihat berhenti. Akui singkat dan hangat.');
     case 'start_live_view':
+      setCameraOpen(ws, true);
       ws._liveView = true;
       send({ type: 'start_live_view' });
       return done('Mode lihat sudah mulai; kamera terbuka dan frame akan mengalir. Akui singkat dan hangat, misalnya "Siap, saya lihat ya."');
@@ -898,6 +985,7 @@ async function executeDeviceTool(name, args, ctx) {
       send({ type: 'stop_live_view' });
       return done('Mode lihat sudah berhenti. Akui singkat dan hangat.');
     case 'take_photo':
+      setCameraOpen(ws, true);
       send({ type: 'take_photo' });
       return done('Aplikasi sedang mengambil foto dengan hitungan mundur. Akui singkat dan hangat, misalnya "Siap, saya foto ya."');
     case 'record_video':
@@ -935,13 +1023,15 @@ async function executeDeviceTool(name, args, ctx) {
       ctx.deviceUsed = true;
       console.log('[perintah] look_and_answer');
       if (ctx.live) {
-        // Di Mode Live model tidak menerima gambar. Tandai pertanyaan ini:
-        // setelah pengakuan lisan selesai, sesi Live ditutup dan server
-        // menjawab lewat jalur biasa dengan frame kamera (lihat
-        // liveFinalizeTurn + runLookAnswerTurn). Chandra tidak perlu
-        // mengulang pertanyaannya.
-        ctx.pendingLookQuestion = question;
-        return 'Kamera akan dibuka dan pertanyaan itu akan dijawab dari gambar setelah sesi Live ditutup. Akui sangat singkat dan hangat, misalnya "Siap, sebentar saya lihatkan ya." Jangan menjelaskan bendanya sekarang dan jangan menolak.';
+        // Di Mode Live kamera masuk ke sesi yang sama: buka kamera bila
+        // perlu, tunggu frame diteruskan ke sesi Live, BARU hasil tool
+        // dikembalikan supaya jawaban suara Kore-nya berdasarkan gambar
+        // itu. Sesi Live TIDAK ditutup (permintaan Chandra 2026-12-12).
+        const seen = await ensureLiveLookFrame(ws, ctx.liveSession);
+        if (!seen) {
+          return 'Kamera tidak berhasil terbuka atau tidak ada gambar yang masuk ke sesi ini. Katakan terus terang kamu belum bisa melihat karena kameranya tidak terbuka; jangan mengarang isi gambar.';
+        }
+        return 'Gambar terbaru dari kamera sudah masuk ke sesi ini dan ada di depanmu sekarang. Kenali objeknya dari gambar itu, gunakan web_search bila perlu informasi nyata tentang objeknya, lalu jelaskan dengan hangat. Jangan mengaku tidak bisa melihat.';
       }
       if (ctx.provider === 'groq') {
         // Model cadangan Groq hanya teks — tetap buka kamera supaya
@@ -1506,41 +1596,52 @@ const CAMERA_CLOSE_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)
 const CAMERA_PHOTO_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:foto(?:in)?\\s+(?:saya|aku)|ambil\\s+foto)' + SHORT_COMMAND_END, 'i');
 const CAMERA_RECORD_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:rekam\\s+video|buat\\s+video)' + SHORT_COMMAND_END, 'i');
 const CAMERA_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+rekam' + SHORT_COMMAND_END, 'i');
-function handleCameraCommand(ws, text) {
+// Mengembalikan nama perintah yang dijalankan ('open_camera' dst) atau
+// false. opts.live = perintah diucapkan di Mode Live: keluarga kamera
+// (buka/tutup kamera, foto) dijalankan TANPA teks pengakuan dan tanpa
+// state IDLE — pengakuan lisan Nadia di sesi Live yang terdengar, dan
+// sesi tetap hidup. Rekam video tetap berteks seperti sebelumnya karena
+// sesinya memang ditutup setelahnya.
+function handleCameraCommand(ws, text, opts) {
   const t = String(text || '').trim();
-  if (CAMERA_OPEN_RE.test(t)) {
-    ws.send(JSON.stringify({ type: 'open_camera', text: 'Membuka kamera — senyum ya.' }));
+  const inLive = Boolean(opts && opts.live);
+  const say = (msg, keepLive) => {
+    if (inLive && keepLive) { ws.send(JSON.stringify({ type: msg.type })); return; }
+    ws.send(JSON.stringify(msg));
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  };
+  if (CAMERA_OPEN_RE.test(t)) {
+    setCameraOpen(ws, true);
+    say({ type: 'open_camera', text: 'Membuka kamera — senyum ya.' }, true);
     console.log('[kamera] Buka kamera');
-    return true;
+    return 'open_camera';
   }
   if (CAMERA_CLOSE_RE.test(t)) {
+    setCameraOpen(ws, false);
     ws._liveView = false;
     ws._frame = null;
     ws._frameFresh = false;
     ws._frameAt = 0;
-    ws.send(JSON.stringify({ type: 'close_camera', text: 'Baik, kameranya saya tutup.' }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    say({ type: 'close_camera', text: 'Baik, kameranya saya tutup.' }, true);
     console.log('[kamera] Tutup kamera');
-    return true;
+    return 'close_camera';
   }
   if (CAMERA_PHOTO_RE.test(t)) {
-    ws.send(JSON.stringify({ type: 'take_photo', text: 'Siap, saya foto ya.' }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    setCameraOpen(ws, true);
+    say({ type: 'take_photo', text: 'Siap, saya foto ya.' }, true);
     console.log('[kamera] Ambil foto');
-    return true;
+    return 'take_photo';
   }
   if (CAMERA_RECORD_RE.test(t)) {
-    ws.send(JSON.stringify({ type: 'record_video', text: 'Siap, merekam video ya.' }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    setCameraOpen(ws, true);
+    say({ type: 'record_video', text: 'Siap, merekam video ya.' }, false);
     console.log('[kamera] Rekam video');
-    return true;
+    return 'record_video';
   }
   if (CAMERA_STOP_RE.test(t)) {
-    ws.send(JSON.stringify({ type: 'stop_record', text: 'Video berhenti, ini hasilnya.' }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    say({ type: 'stop_record', text: 'Video berhenti, ini hasilnya.' }, false);
     console.log('[kamera] Berhenti rekam');
-    return true;
+    return 'stop_record';
   }
   return false;
 }
@@ -1602,24 +1703,33 @@ function cleanImageData(data) {
 // "lihat kamera" juga memulai lihat (kata persis Chandra, 2026-12-12).
 const LIVE_START_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:mulai\\s+)?lihat(?:\\s+(?:ini|kamera))?' + SHORT_COMMAND_END, 'i');
 const LIVE_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+lihat' + SHORT_COMMAND_END, 'i');
-function handleLiveViewCommand(ws, text) {
+// Mengembalikan nama perintah yang dijalankan atau false. opts.live =
+// diucapkan di Mode Live: mulai/berhenti lihat tidak menutup sesi, jadi
+// tanpa teks pengakuan (suara Nadia di Live yang mengakui) dan tanpa
+// state IDLE.
+function handleLiveViewCommand(ws, text, opts) {
   const t = String(text || '').trim();
-  if (LIVE_START_RE.test(t)) {
-    ws._liveView = true;
-    ws.send(JSON.stringify({ type: 'start_live_view', text: 'Siap, saya lihat ya.' }));
+  const inLive = Boolean(opts && opts.live);
+  const say = (msg) => {
+    if (inLive) { ws.send(JSON.stringify({ type: msg.type })); return; }
+    ws.send(JSON.stringify(msg));
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  };
+  if (LIVE_START_RE.test(t)) {
+    setCameraOpen(ws, true);
+    ws._liveView = true;
+    say({ type: 'start_live_view', text: 'Siap, saya lihat ya.' });
     console.log('[lihat] Mulai lihat');
-    return true;
+    return 'start_live_view';
   }
   if (LIVE_STOP_RE.test(t)) {
     ws._liveView = false;
     ws._frame = null;
     ws._frameFresh = false;
     ws._frameAt = 0;
-    ws.send(JSON.stringify({ type: 'stop_live_view', text: 'Baik, saya berhenti melihat.' }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    say({ type: 'stop_live_view', text: 'Baik, saya berhenti melihat.' });
     console.log('[lihat] Berhenti lihat');
-    return true;
+    return 'stop_live_view';
   }
   return false;
 }
@@ -1661,7 +1771,6 @@ async function runTurn(ws, history, userText, options) {
     ws, live: false, provider: null, userText,
     image, deviceUsed: false, lookImageAttached: Boolean(opts.lookImageAttached),
     disableDeviceTools: Boolean(opts.disableDeviceTools),
-    pendingLookQuestion: null,
   };
   const reply = await chatMaybeSearch(history, (tok) => {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
@@ -1710,34 +1819,6 @@ async function speakReply(ws, reply) {
     console.log(`${tag}: browser`);
   }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
-}
-
-// Jawab pertanyaan lihat yang datang dari Mode Live: sesi Live sudah
-// ditutup (model Live tidak menerima gambar), pertanyaan + pengakuan
-// lisannya sudah masuk histori. Di sini server membuka kamera/menunggu
-// frame pertama, lalu menjawab lewat jalur biasa dengan gambar
-// terlampir — Chandra tidak perlu mengulang pertanyaannya. Alat
-// perangkat dimatikan di giliran jawaban ini supaya tidak berputar;
-// web_search tetap boleh untuk info nyata tentang objeknya.
-async function runLookAnswerTurn(ws, history, question) {
-  const q = String(question || 'Ini apa?').trim() || 'Ini apa?';
-  ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
-  const frame = await ensureLookFrame(ws);
-  if (!frame) {
-    const reply = 'Kameranya tidak berhasil terbuka, Chandra, jadi saya belum bisa melihatnya.';
-    history.push({ role: 'assistant', content: reply });
-    if (history.length > 20) history.splice(0, history.length - 20);
-    saveHistory(history);
-    ws.send(JSON.stringify({ type: 'reply', text: reply }));
-    await speakReply(ws, reply);
-    return;
-  }
-  await runTurn(ws, history, q, {
-    skipHistoryPush: true, // pertanyaan sudah masuk histori dari giliran Live
-    imageOverride: frame,
-    lookImageAttached: true,
-    disableDeviceTools: true,
-  });
 }
 
 // Gemini TTS — suara perempuan natural dari Gemini (pilihan Chandra 2026-12-10:
@@ -1891,10 +1972,11 @@ function loadLiveSDK() {
 }
 const LIVE_MAX_RECONNECTS = 3;
 const LIVE_RECONNECT_DELAYS = [1000, 2000, 4000];
-// Setelah alat perangkat dieksekusi di Live, sesi ditutup supaya aplikasi
-// kembali ke kontrol turn-based (satu mic, satu pemakaian) — tapi tunggu
-// pengakuan lisan Nadia selesai (turnComplete). Kalau turnComplete tidak
-// kunjung datang, tutup paksa setelah batas ini.
+// Setelah alat penutup sesi (musik/rekam) dieksekusi di Live, sesi ditutup
+// supaya aplikasi kembali ke kontrol turn-based (satu mic, satu
+// pemakaian) — tapi tunggu pengakuan lisan Nadia selesai (turnComplete).
+// Kalau turnComplete tidak kunjung datang, tutup paksa setelah batas ini.
+// Alat keluarga kamera tidak memakai ini: sesinya tetap hidup.
 const LIVE_DEVICE_CLOSE_TIMEOUT_MS = parseInt(process.env.NADIA_LIVE_DEVICE_CLOSE_TIMEOUT_MS || '4000', 10) || 4000;
 function clearLiveDeviceCloseTimer(L) {
   if (L && L.deviceCloseTimer) { clearTimeout(L.deviceCloseTimer); L.deviceCloseTimer = null; }
@@ -1930,12 +2012,13 @@ function liveResumptionHandleIsFresh() {
 
 // Satu giliran Live selesai (turnComplete, atau interupsi): simpan transkrip
 // teksnya ke sharedHistory (audio TIDAK pernah disimpan), kirim balon teks
-// ke aplikasi, kembali ke LISTENING. Perintah lokal (stop/musik/kamera/
-// rekam/lihat) yang diucapkan di mode Live tetap ditangani server seperti
-// turn biasa — lalu sesi Live ditutup supaya aplikasi kembali ke kontrol
-// turn-based (perintah itu membuka tab/panel/rekaman yang tidak jalan
-// bersamaan dengan Live). Perintah berhenti TIDAK masuk histori, sama
-// seperti jalur turn-based.
+// ke aplikasi, kembali ke LISTENING. Perintah lokal yang diucapkan di mode
+// Live tetap ditangani server seperti turn biasa. Keluarga kamera
+// (buka/tutup kamera, lihat, foto) TIDAK menutup sesi — frame kamera
+// mengalir masuk ke sesi dan suara Kore tetap hidup (permintaan Chandra
+// 2026-12-12). Musik, rekam suara/video, dan berhenti tetap menutup sesi
+// supaya aplikasi kembali ke kontrol turn-based. Perintah berhenti TIDAK
+// masuk histori, sama seperti jalur turn-based.
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
@@ -1945,15 +2028,14 @@ function liveFinalizeTurn(ws) {
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
-  // Alat perangkat sudah dieksekusi di giliran ini: pengakuan lisan baru
-  // saja selesai (atau timeout pengaman) — tutup sesi Live dan kembali ke
-  // jalur biasa. Regex perintah TIDAK dijalankan lagi di sini, supaya
-  // perintah yang sama tidak dieksekusi dua kali. Khusus look_and_answer:
-  // pertanyaan dijawab server dari frame kamera setelah Live tertutup.
-  if (L.pendingDeviceClose || L.pendingLookQuestion) {
-    const lookQuestion = L.pendingLookQuestion;
+  // Alat perangkat penutup sesi (musik/rekam) sudah dieksekusi di giliran
+  // ini: pengakuan lisan baru saja selesai (atau timeout pengaman) —
+  // tutup sesi Live dan kembali ke jalur biasa. Regex perintah TIDAK
+  // dijalankan lagi di sini, supaya perintah yang sama tidak dieksekusi
+  // dua kali. Alat keluarga kamera tidak pernah sampai ke sini: sesinya
+  // tetap hidup dan gilirannya difinalisasi normal di bawah.
+  if (L.pendingDeviceClose) {
     L.pendingDeviceClose = false;
-    L.pendingLookQuestion = null;
     L.deviceContext = null;
     clearLiveDeviceCloseTimer(L);
     if (userText) sharedHistory.push({ role: 'user', content: userText });
@@ -1962,17 +2044,8 @@ function liveFinalizeTurn(ws) {
     saveHistory(sharedHistory);
     if (userText) ws.send(JSON.stringify({ type: 'transcript', text: userText }));
     if (modelText) ws.send(JSON.stringify({ type: 'reply', text: modelText }));
-    console.log('[live] Perintah perangkat selesai diakui, sesi ditutup:', (userText || lookQuestion || '').slice(0, 40));
+    console.log('[live] Perintah perangkat selesai diakui, sesi ditutup:', userText.slice(0, 40));
     stopLiveSession(ws, 'command');
-    if (lookQuestion) {
-      runLookAnswerTurn(ws, sharedHistory, lookQuestion).catch((e) => {
-        console.error('[lihat] Jawaban lihat dari Live gagal:', e.message);
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'error', message: String(e.message || e) }));
-          ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
-        }
-      });
-    }
     return;
   }
   if (userText) {
@@ -1983,12 +2056,22 @@ function liveFinalizeTurn(ws) {
       stopLiveSession(ws, 'sleep');
       return;
     }
-    if (handleMusicCommand(ws, userText) || handleAudioCommand(ws, userText) ||
-        handleLiveViewCommand(ws, userText) || handleCameraCommand(ws, userText)) {
+    if (handleMusicCommand(ws, userText) || handleAudioCommand(ws, userText)) {
       console.log('[live] Perintah lokal di Live, sesi ditutup:', userText.slice(0, 40));
       stopLiveSession(ws, 'command');
       return;
     }
+    // Keluarga kamera: jalankan diam-diam (pengakuan lisan Nadia yang
+    // terdengar), sesi tetap hidup, giliran lanjut difinalisasi normal.
+    // Rekam video tetap menutup sesi seperti sebelumnya.
+    const lv = handleLiveViewCommand(ws, userText, { live: true });
+    const cam = lv ? false : handleCameraCommand(ws, userText, { live: true });
+    if (cam === 'record_video' || cam === 'stop_record') {
+      console.log('[live] Perintah rekam video di Live, sesi ditutup:', userText.slice(0, 40));
+      stopLiveSession(ws, 'command');
+      return;
+    }
+    if (lv || cam) console.log('[live] Perintah kamera di Live, sesi tetap hidup:', userText.slice(0, 40));
   }
   if (userText || modelText) {
     if (userText) sharedHistory.push({ role: 'user', content: userText });
@@ -1998,8 +2081,9 @@ function liveFinalizeTurn(ws) {
     if (userText) ws.send(JSON.stringify({ type: 'transcript', text: userText }));
     if (modelText) ws.send(JSON.stringify({ type: 'reply', text: modelText }));
   }
-  // Giliran selesai tanpa perintah perangkat: konteks alat direset supaya
-  // penjaga satu-perintah-per-giliran mulai bersih di giliran berikutnya.
+  // Giliran selesai dengan sesi tetap hidup (termasuk perintah kamera):
+  // konteks alat direset supaya penjaga satu-perintah-per-giliran mulai
+  // bersih di giliran berikutnya.
   L.deviceContext = null;
   // Baris ini hanya tercapai kalau sesi masih terbuka (perintah berhenti /
   // lokal sudah return lebih awal di atas): selalu beri tahu aplikasi bahwa
@@ -2091,34 +2175,37 @@ function handleLiveMessage(ws, msg) {
     // hasilnya kalau sesi sudah berganti atau sudah ada interupsi sesudahnya.
     const sessionAtCall = L.session;
     const callAt = Date.now();
-    // Konteks alat per giliran Live: penjaga satu perintah perangkat dan
-    // pertanyaan lihat yang menunggu dijawab setelah sesi ditutup.
+    // Konteks alat per giliran Live: penjaga satu perintah perangkat;
+    // liveSession dipakai look_and_answer untuk menunggu frame masuk ke
+    // sesi yang sama.
     if (!L.deviceContext) {
       L.deviceContext = {
-        ws, live: true, provider: 'live', userText: (L.userText || '').trim(),
+        ws, live: true, liveSession: L, provider: 'live', userText: (L.userText || '').trim(),
         image: null, deviceUsed: false, lookImageAttached: false,
-        disableDeviceTools: false, pendingLookQuestion: null,
+        disableDeviceTools: false,
       };
     }
     const toolCtx = L.deviceContext;
     if (!toolCtx.userText) toolCtx.userText = (L.userText || '').trim();
     (async () => {
       const responses = [];
-      let deviceExecuted = false;
+      let closingDeviceExecuted = false;
       for (const fc of msg.toolCall.functionCalls) {
         const name = _normToolName(fc.name);
         const wasUsed = toolCtx.deviceUsed;
         const result = await runToolCall(name, fc.args || {}, toolCtx);
-        if (isDeviceTool(name) && toolCtx.deviceUsed && !wasUsed) deviceExecuted = true;
+        // Hanya alat penutup sesi (musik/rekam) yang menutup Live setelah
+        // pengakuan; keluarga kamera membiarkan sesi tetap hidup dan
+        // frame kamera mengalir masuk (suara Kore terus yang menjawab).
+        if (isDeviceTool(name) && toolCtx.deviceUsed && !wasUsed && !LIVE_KEEP_CAMERA_TOOLS.has(name)) closingDeviceExecuted = true;
         console.log(`[live] Tool ${name} selesai (${String(result).length} karakter)`);
         responses.push({ id: fc.id, name, response: { result } });
       }
-      if (deviceExecuted && ws._live === L && !L.closedByUser) {
-        // Perintah perangkat sudah jalan di aplikasi. Sesi Live ditutup
+      if (closingDeviceExecuted && ws._live === L && !L.closedByUser) {
+        // Perintah musik/rekam sudah jalan di aplikasi. Sesi Live ditutup
         // setelah pengakuan lisan Nadia selesai (turnComplete di
         // liveFinalizeTurn), atau paksa lewat timeout pengaman.
         L.pendingDeviceClose = true;
-        if (toolCtx.pendingLookQuestion) L.pendingLookQuestion = toolCtx.pendingLookQuestion;
         scheduleLiveDeviceClose(ws, L);
       }
       if (ws._live !== L || L.session !== sessionAtCall || !L.active || L.closedByUser || L.lastInterruptAt >= callAt) {
@@ -2174,10 +2261,13 @@ function handleLiveMessage(ws, msg) {
 
 // Aturan khusus sesi Live: Nadia PUNYA alat perintah perangkat dan harus
 // memakainya untuk perintah dalam kata-kata apa pun, bukan menolak seolah
-// tidak punya kamera/mata. Tidak ditempel ke SYSTEM_PROMPT bersama dalam
-// bentuk ini karena di Live ada alur tutup-sesi setelah pengakuan; aturan
-// umum alatnya sendiri sudah ada di SYSTEM_PROMPT.
-const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Kalau Chandra bertanya ini apa atau apa itu, panggil alat look_and_answer supaya kamera dibuka dan pertanyaannya dijawab dari gambar; jangan menjelaskan bendanya sebelum alat itu berjalan. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat.';
+// tidak punya kamera/mata. Kamera masuk ke sesi Live yang sama: selagi
+// kamera terbuka gambar mengalir masuk dan dia bisa melihat; perintah
+// kamera tidak mematikan Mode Live. Tidak ditempel ke SYSTEM_PROMPT
+// bersama dalam bentuk ini karena di Live ada alur tutup-sesi setelah
+// pengakuan untuk musik/rekam; aturan umum alatnya sendiri sudah ada di
+// SYSTEM_PROMPT.
+const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat.';
 
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
@@ -2217,6 +2307,18 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
     ws.send(JSON.stringify({ type: 'live_ready', model: GEMINI_LIVE_MODEL, voice: GEMINI_LIVE_VOICE }));
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     console.log(`[live] Sesi Live terbuka (${GEMINI_LIVE_MODEL}, suara ${GEMINI_LIVE_VOICE})`);
+    // Kamera masih terbuka (baru mulai Live selagi panel kamera jalan,
+    // atau sesi sambung ulang melewati GoAway/putus): lanjutkan frame ke
+    // sesi ini — kirim frame terakhir yang tersimpan kalau masih segar,
+    // dan minta frame baru ke aplikasi. Tanpa ini Nadia buta di sesi
+    // baru sampai cadence frame berikutnya, dan setelah rollover ia
+    // bisa mengira kameranya mati.
+    if (ws._cameraOpen) {
+      console.log('[live] Kamera masih terbuka — frame dilanjutkan ke sesi Live');
+      const f = recentFrame(ws);
+      if (f) forwardFrameToLive(ws, f);
+      try { ws.send(JSON.stringify({ type: 'request_frame' })); } catch (_) {}
+    }
     // Sesi yang bertahan 30 detik dianggap stabil: anggaran reconnect
     // direset supaya putus sesekali dalam pemakaian panjang tidak
     // menghabiskan jatah 3x reconnect beruntun. (Jangan reset di sini
@@ -2282,8 +2384,7 @@ function startLiveSession(ws) {
     lastInterruptAt: 0, // stempel interupsi terakhir (penjaga epoch tool)
     audioSendFails: 0, // kirim audio gagal beruntun (deteksi sesi mati)
     deviceContext: null, // konteks alat perangkat giliran berjalan
-    pendingDeviceClose: false, // alat perangkat jalan; tutup setelah pengakuan
-    pendingLookQuestion: null, // pertanyaan lihat yang dijawab setelah Live tutup
+    pendingDeviceClose: false, // alat musik/rekam jalan; tutup setelah pengakuan
     deviceCloseTimer: null,
   };
   ws._live = live;
@@ -2299,7 +2400,6 @@ function stopLiveSession(ws, reason) {
   L.closedByUser = true;
   clearLiveDeviceCloseTimer(L);
   L.pendingDeviceClose = false;
-  L.pendingLookQuestion = null;
   L.deviceContext = null;
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
@@ -2333,7 +2433,6 @@ function restartLiveSession(ws, reason) {
   liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang
   clearLiveDeviceCloseTimer(L);
   L.pendingDeviceClose = false;
-  L.pendingLookQuestion = null;
   L.deviceContext = null;
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
@@ -2380,31 +2479,18 @@ function liveOnClose(ws, e) {
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.closedByUser) { ws._live = null; return; } // sudah ditutup sengaja
   if (ws.readyState !== 1) { ws._live = null; return; } // koneksi browser sudah putus
-  if (L.pendingDeviceClose || L.pendingLookQuestion) {
-    // Perintah perangkat sudah dieksekusi dan sesi memang akan ditutup
+  if (L.pendingDeviceClose) {
+    // Perintah musik/rekam sudah dieksekusi dan sesi memang akan ditutup
     // setelah pengakuan — soket Live yang putus duluan bukan alasan untuk
-    // menyambung ulang dan mengulang perintah. Tutup seperti biasa dan
-    // jawab pertanyaan lihat yang menunggu lewat jalur turn-based.
-    const lookQuestion = L.pendingLookQuestion;
+    // menyambung ulang dan mengulang perintah. Tutup seperti biasa.
     L.pendingDeviceClose = false;
-    L.pendingLookQuestion = null;
     L.deviceContext = null;
     ws._live = null;
     if (pendingUserText) ws.send(JSON.stringify({ type: 'transcript', text: pendingUserText }));
     if (pendingModelText) ws.send(JSON.stringify({ type: 'reply', text: pendingModelText }));
     ws.send(JSON.stringify({ type: 'live_closed', reason: 'command' }));
     console.log('[live] Sesi tertutup saat perintah perangkat menunggu — tidak disambung ulang');
-    if (lookQuestion) {
-      runLookAnswerTurn(ws, sharedHistory, lookQuestion).catch((err) => {
-        console.error('[lihat] Jawaban lihat dari Live gagal:', err.message);
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'error', message: String(err.message || err) }));
-          ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
-        }
-      });
-    } else {
-      ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
-    }
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     return;
   }
   if (!L.setupDone && L.resumptionHandle) {
@@ -2544,20 +2630,40 @@ wss.on('connection', (ws) => {
           return;
         }
         // Frame kamera terakhir (pratinjau/mode lihat; hanya memori koneksi,
-        // tidak disimpan) dan foto segar (untuk satu giliran saja).
+        // tidak disimpan) dan foto segar (untuk satu giliran saja). Selagi
+        // Mode Live aktif dan kamera terbuka, frame juga diteruskan masuk
+        // ke sesi Live sebagai video realtime — Nadia melihat sambil tetap
+        // bersuara Kore. Foto eksplisit diteruskan walau panel sudah
+        // ditutup (gambar itu sengaja dikirim untuk dilihat).
         if (msg.type === 'frame' && typeof msg.data === 'string') {
           const img = cleanImageData(msg.data);
-          if (img) { ws._frame = img; ws._frameAt = Date.now(); ws._frameSeq = (ws._frameSeq || 0) + 1; }
+          if (img) {
+            ws._frame = img; ws._frameAt = Date.now(); ws._frameSeq = (ws._frameSeq || 0) + 1;
+            if (ws._cameraOpen === undefined) setCameraOpen(ws, true); // aplikasi lama tanpa pesan camera_open
+            forwardFrameToLive(ws, img);
+          }
           return;
         }
         if (msg.type === 'photo' && typeof msg.data === 'string') {
           const img = cleanImageData(msg.data);
-          if (img) { ws._frame = img; ws._frameFresh = true; ws._frameAt = Date.now(); ws._frameSeq = (ws._frameSeq || 0) + 1; }
+          if (img) {
+            ws._frame = img; ws._frameFresh = true; ws._frameAt = Date.now(); ws._frameSeq = (ws._frameSeq || 0) + 1;
+            forwardFrameToLive(ws, img, true);
+          }
+          return;
+        }
+        // Aplikasi memberi tahu stream kamera benar-benar terbuka (panel
+        // dibuka manual atau lewat perintah): gerbang penerusan frame ke
+        // Live dibuka.
+        if (msg.type === 'camera_open') {
+          setCameraOpen(ws, true);
           return;
         }
         // Aplikasi menutup panel kamera: bersihkan status lihat/frame di
-        // server supaya pertanyaan berikutnya tidak memakai frame lama.
+        // server supaya pertanyaan berikutnya tidak memakai frame lama,
+        // dan hentikan penerusan frame ke sesi Live.
         if (msg.type === 'live_off') {
+          setCameraOpen(ws, false);
           ws._liveView = false;
           ws._frame = null;
           ws._frameFresh = false;
