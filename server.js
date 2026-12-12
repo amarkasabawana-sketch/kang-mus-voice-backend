@@ -1562,6 +1562,17 @@ const LIVE_RECONNECT_DELAYS = [1000, 2000, 4000];
 // sesi Live baru di koneksi baru tetap bisa resume. Handle berlaku 2 jam
 // (dokumen Google).
 let lastLiveResumptionHandle = null;
+let lastLiveResumptionHandleAt = 0;
+const LIVE_RESUMPTION_HANDLE_MAX_AGE_MS = 90 * 60 * 1000;
+function clearLiveResumptionHandle(L) {
+  lastLiveResumptionHandle = null;
+  lastLiveResumptionHandleAt = 0;
+  if (L) L.resumptionHandle = null;
+}
+function liveResumptionHandleIsFresh() {
+  return Boolean(lastLiveResumptionHandle && lastLiveResumptionHandleAt &&
+    Date.now() - lastLiveResumptionHandleAt < LIVE_RESUMPTION_HANDLE_MAX_AGE_MS);
+}
 
 // Satu giliran Live selesai (turnComplete, atau interupsi): simpan transkrip
 // teksnya ke sharedHistory (audio TIDAK pernah disimpan), kirim balon teks
@@ -1665,10 +1676,15 @@ function liveSavePartialTurn(ws) {
 function handleLiveMessage(ws, msg) {
   const L = ws._live;
   if (!L || !msg || typeof msg !== 'object') return;
-  if (msg.setupComplete) { console.log('[live] Setup sesi selesai'); return; }
+  if (msg.setupComplete) {
+    L.setupDone = true;
+    console.log('[live] Setup sesi selesai');
+    return;
+  }
   if (msg.sessionResumptionUpdate && msg.sessionResumptionUpdate.newHandle) {
     L.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
     lastLiveResumptionHandle = L.resumptionHandle; // simpan per proses — selamat dari putusnya WS browser
+    lastLiveResumptionHandleAt = Date.now();
     return;
   }
   if (msg.goAway) {
@@ -1750,7 +1766,13 @@ function handleLiveMessage(ws, msg) {
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
 // reconnect tidak hilang.
-async function liveConnect(ws, L) {
+async function liveConnect(ws, L, retriedWithoutHandle = false) {
+  L.setupDone = false;
+  if (L.resumptionHandle && !liveResumptionHandleIsFresh()) {
+    console.log('[live] Handle resumption dibuang karena sudah terlalu tua — mulai sesi segar');
+    clearLiveResumptionHandle(L);
+  }
+  const usedResumptionHandle = L.resumptionHandle || null;
   const sdk = loadLiveSDK();
   if (!sdk || !sdk.GoogleGenAI) {
     ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live belum bisa dipakai: paket @google/genai belum terpasang di server (tambah ke package.json lalu deploy).' }));
@@ -1802,12 +1824,20 @@ async function liveConnect(ws, L) {
     L.session = session;
     markOpen(); // SDK bisa resolve tanpa onopen terpisah
   } catch (e) {
-    L.connecting = false;
     console.error('[live] Gagal membuka sesi Live:', e.message);
+    if (usedResumptionHandle && !retriedWithoutHandle && !L.setupDone && !L.closedByUser && ws.readyState === 1) {
+      console.log('[live] Handle resumption ditolak — mencoba lagi dengan sesi segar tanpa handle');
+      clearLiveResumptionHandle(L);
+      L.active = false;
+      L.session = null;
+      L.connecting = true;
+      return liveConnect(ws, L, true);
+    }
+    L.connecting = false;
     ws._live = null;
     const msg = /429|quota|overloaded|resource_exhausted/i.test(String(e.message || ''))
       ? 'Mode Live sedang sibuk/kuota habis — coba lagi sebentar lagi, atau pakai mode bicara biasa.'
-      : 'Mode Live gagal dimulai: ' + String(e.message || e).slice(0, 200);
+      : 'Mode Live gagal dimulai. Coba lagi sebentar lagi, atau pakai mode bicara biasa.';
     ws.send(JSON.stringify({ type: 'live_error', message: msg }));
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
   }
@@ -1820,10 +1850,17 @@ function startLiveSession(ws) {
     ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live butuh GEMINI_API_KEY — belum dikonfigurasi di server.' }));
     return;
   }
+  let seedResumptionHandle = null;
+  if (lastLiveResumptionHandle && liveResumptionHandleIsFresh()) {
+    seedResumptionHandle = lastLiveResumptionHandle;
+  } else if (lastLiveResumptionHandle) {
+    console.log('[live] Handle resumption dibuang karena sudah terlalu tua — mulai sesi segar');
+    clearLiveResumptionHandle(null);
+  }
   const live = {
-    active: false, connecting: true, session: null,
+    active: false, connecting: true, session: null, setupDone: false,
     userText: '', modelText: '', speaking: false,
-    resumptionHandle: lastLiveResumptionHandle, // lanjutkan sesi sebelumnya kalau ada (handle disimpan per proses, bukan per koneksi browser)
+    resumptionHandle: seedResumptionHandle, // lanjutkan sesi sebelumnya kalau handle masih segar (disimpan per proses, bukan per koneksi browser)
     reconnects: 0, reconnectTimer: null,
     stableTimer: null, goAway: false, closedByUser: false,
     lastInterruptAt: 0, // stempel interupsi terakhir (penjaga epoch tool)
@@ -1912,6 +1949,10 @@ function liveOnClose(ws, e) {
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.closedByUser) { ws._live = null; return; } // sudah ditutup sengaja
   if (ws.readyState !== 1) { ws._live = null; return; } // koneksi browser sudah putus
+  if (!L.setupDone && L.resumptionHandle) {
+    console.log('[live] Sesi tertutup sebelum setup selesai — handle resumption dibuang sebelum sambung ulang');
+    clearLiveResumptionHandle(L);
+  }
   // GoAway = penutupan TERENCANA (batas ~10 menit per koneksi, dokumen
   // resmi): sambung ulang tanpa memakan anggaran reconnect.
   if (L.goAway) {
