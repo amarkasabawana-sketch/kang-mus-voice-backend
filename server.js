@@ -1219,6 +1219,14 @@ function handleMusicCommand(ws, text) {
   return true;
 }
 
+// Awalan nama untuk perintah pendek yang terjangkar penuh. Selain "Nadia",
+// terima salah dengar Whisper yang terbukti di log Chandra (2026-12-12:
+// "Nadia lihat ini" tertranskrip "Dia lihat ini") dan varian "Nadya".
+// HANYA untuk perintah pendek di bawah — bukan musik (ekor teks bebas,
+// rawan positif palsu saat membicarakan orang ketiga) dan bukan berhenti.
+const SHORT_NAME_PREFIX = '(?:(?:nadia|nadya|dia)(?:\\s*,\\s*|\\s+))?';
+const SHORT_COMMAND_END = '(?:\\s+(?:dong|ya|deh))?[.!?\\s]*$';
+
 // Perintah kamera (di dalam aplikasi): kalau pesan pengguna adalah perintah
 // membuka kamera atau mengambil foto, server tidak memanggil LLM — langsung
 // minta aplikasi membuka panel kameranya. Dicek di turn teks dan turn suara
@@ -1226,16 +1234,29 @@ function handleMusicCommand(ws, text) {
 // perintah musik, sebelum runTurn. Kalimat biasa yang kebetulan menyebut
 // "kamera"/"foto" tanpa kata perintah (mis. "kamera hp saya rusak" atau
 // "foto saya rusak") BUKAN perintah — tetap jadi obrolan biasa.
-const CAMERA_OPEN_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?buka\s+kamera[.!?\s]*$/i;
-const CAMERA_PHOTO_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:foto(?:in)?\s+(?:saya|aku)|ambil\s+foto)[.!?\s]*$/i;
-const CAMERA_RECORD_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:rekam\s+video|buat\s+video)[.!?\s]*$/i;
-const CAMERA_STOP_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:berhenti|stop)\s+rekam[.!?\s]*$/i;
+// "buka video" (kata persis Chandra, 2026-12-12) membuka panel kamera;
+// "tutup kamera" (kata persis Chandra) menutupnya dan membersihkan frame.
+const CAMERA_OPEN_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?buka\\s+(?:kamera|video)' + SHORT_COMMAND_END, 'i');
+const CAMERA_CLOSE_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?tutup\\s+kamera' + SHORT_COMMAND_END, 'i');
+const CAMERA_PHOTO_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:foto(?:in)?\\s+(?:saya|aku)|ambil\\s+foto)' + SHORT_COMMAND_END, 'i');
+const CAMERA_RECORD_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:rekam\\s+video|buat\\s+video)' + SHORT_COMMAND_END, 'i');
+const CAMERA_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+rekam' + SHORT_COMMAND_END, 'i');
 function handleCameraCommand(ws, text) {
   const t = String(text || '').trim();
   if (CAMERA_OPEN_RE.test(t)) {
     ws.send(JSON.stringify({ type: 'open_camera', text: 'Membuka kamera — senyum ya.' }));
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     console.log('[kamera] Buka kamera');
+    return true;
+  }
+  if (CAMERA_CLOSE_RE.test(t)) {
+    ws._liveView = false;
+    ws._frame = null;
+    ws._frameFresh = false;
+    ws._frameAt = 0;
+    ws.send(JSON.stringify({ type: 'close_camera', text: 'Baik, kameranya saya tutup.' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[kamera] Tutup kamera');
     return true;
   }
   if (CAMERA_PHOTO_RE.test(t)) {
@@ -1272,8 +1293,8 @@ function handleCameraCommand(ws, text) {
 // Kalimat biasa yang menyebut "suara"/"rekam" tanpa kata perintah
 // (mis. "suara hujan itu menenangkan" atau "rekam jejak") BUKAN perintah
 // — tetap jadi obrolan biasa.
-const AUDIO_RECORD_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:mulai\s+)?rekam\s+suara(?:ku)?[.!?\s]*$/i;
-const AUDIO_STOP_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:berhenti|stop)\s+rekam\s+suara[.!?\s]*$/i;
+const AUDIO_RECORD_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:mulai\\s+)?rekam\\s+suara(?:ku)?' + SHORT_COMMAND_END, 'i');
+const AUDIO_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+rekam\\s+suara' + SHORT_COMMAND_END, 'i');
 function handleAudioCommand(ws, text) {
   const t = String(text || '').trim();
   if (AUDIO_RECORD_RE.test(t)) {
@@ -1313,8 +1334,9 @@ function cleanImageData(data) {
 // 'berhenti rekam suara' TETAP perintah rekam — regex di sini butuh kata
 // 'lihat' setelah berhenti/stop, jadi tidak tertelan.
 // 'berhenti lihat' dikecualikan dari perintah tidur lewat STOP_LOOK_RE.
-const LIVE_START_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:mulai\s+)?lihat(?:\s+ini)?[.!?\s]*$/i;
-const LIVE_STOP_RE = /^\s*(?:nadia[,\s]*)?(?:tolong\s+)?(?:berhenti|stop)\s+lihat[.!?\s]*$/i;
+// "lihat kamera" juga memulai lihat (kata persis Chandra, 2026-12-12).
+const LIVE_START_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:mulai\\s+)?lihat(?:\\s+(?:ini|kamera))?' + SHORT_COMMAND_END, 'i');
+const LIVE_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+lihat' + SHORT_COMMAND_END, 'i');
 function handleLiveViewCommand(ws, text) {
   const t = String(text || '').trim();
   if (LIVE_START_RE.test(t)) {
@@ -1328,6 +1350,7 @@ function handleLiveViewCommand(ws, text) {
     ws._liveView = false;
     ws._frame = null;
     ws._frameFresh = false;
+    ws._frameAt = 0;
     ws.send(JSON.stringify({ type: 'stop_live_view', text: 'Baik, saya berhenti melihat.' }));
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     console.log('[lihat] Berhenti lihat');
@@ -1348,16 +1371,20 @@ async function runTurn(ws, history, userText) {
   // Gambar giliran ini — HANYA untuk request LLM kali ini, TIDAK pernah
   // masuk histori (histori tetap teks saja, seperti tool rounds yang
   // dikecualikan dari penyimpanan): foto segar didahulukan (niat eksplisit
-  // "apa yang ada di foto ini?"), lalu frame live view terakhir. Foto segar
-  // dikonsumsi sekali supaya pertanyaan biasa berikutnya tidak ikut membawa
-  // foto lama; frame live tetap dipakai selama live view aktif.
+  // "apa yang ada di foto ini?"), lalu frame kamera terakhir. Frame pratinjau
+  // yang baru tiba (<20 detik) ikut dilampirkan walau mode lihat belum
+  // dimulai, supaya "buka kamera" lalu "ini apa?" langsung bisa dijawab;
+  // frame lama di luar mode lihat dibuang agar tidak memakai gambar basi.
   let image = null;
   if (ws._frameFresh && ws._frame) {
     image = ws._frame;
     ws._frameFresh = false;
-    if (!ws._liveView) ws._frame = null;
-  } else if (ws._liveView && ws._frame) {
+    if (!ws._liveView) { ws._frame = null; ws._frameAt = 0; }
+  } else if (ws._frame && (ws._liveView || (ws._frameAt && Date.now() - ws._frameAt < 20000))) {
     image = ws._frame;
+  } else if (ws._frame && !ws._liveView) {
+    ws._frame = null;
+    ws._frameAt = 0;
   }
   const reply = await chatMaybeSearch(history, (tok) => {
     ws.send(JSON.stringify({ type: 'token', text: tok }));
@@ -1763,6 +1790,12 @@ function handleLiveMessage(ws, msg) {
   if (sc.turnComplete) liveFinalizeTurn(ws);
 }
 
+// Aturan khusus sesi Live: perintah lokal dijalankan sistem SETELAH model
+// menjawab, jadi model harus mengakuinya dengan hangat dan tidak menolak
+// seolah tidak punya kamera/mata. Tidak ditempel ke SYSTEM_PROMPT bersama:
+// di jalur turn-based perintah tidak pernah sampai ke LLM.
+const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: "buka kamera", "tutup kamera", "lihat ini", "foto saya", "rekam video", "rekam suara", "putar musik", "buka musik", "stop", dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu. Kalau Chandra mengucapkan salah satu perintah itu, tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya.", dan jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Kalau Chandra bertanya ini apa atau apa itu saat Mode Live, kamu memang belum menerima gambar di sesi Live ini; jangan menolak mentah-mentah, arahkan dengan satu pernyataan singkat supaya dia mengucapkan lihat ini agar kamu bisa melihatnya, misalnya "Bilang lihat ini ya, nanti saya lihatkan."';
+
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
 // reconnect tidak hilang.
@@ -1785,7 +1818,7 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
     // Transkrip riwayat selalu disertakan: sesi baru (awal, restart,
     // reconnect, atau koneksi browser baru) langsung tahu percakapan
     // sebelumnya, meski handle resumption tidak ada / tidak berlaku.
-    systemInstruction: { parts: [{ text: systemPromptNow() + liveHistoryContext() }] },
+    systemInstruction: { parts: [{ text: systemPromptNow() + ' ' + LIVE_COMMAND_RULE + liveHistoryContext() }] },
     speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE } }, languageCode: 'id-ID' },
     tools: geminiTools(),
     realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600 } },
@@ -2085,25 +2118,25 @@ wss.on('connection', (ws) => {
           ws._loc = { lat: msg.lat, lon: msg.lon };
           return;
         }
-        // Frame live view terakhir (hanya memori koneksi, tidak disimpan)
-        // dan foto segar (untuk satu giliran saja) dari aplikasi.
+        // Frame kamera terakhir (pratinjau/mode lihat; hanya memori koneksi,
+        // tidak disimpan) dan foto segar (untuk satu giliran saja).
         if (msg.type === 'frame' && typeof msg.data === 'string') {
           const img = cleanImageData(msg.data);
-          if (img) ws._frame = img;
+          if (img) { ws._frame = img; ws._frameAt = Date.now(); }
           return;
         }
         if (msg.type === 'photo' && typeof msg.data === 'string') {
           const img = cleanImageData(msg.data);
-          if (img) { ws._frame = img; ws._frameFresh = true; }
+          if (img) { ws._frame = img; ws._frameFresh = true; ws._frameAt = Date.now(); }
           return;
         }
-        // Aplikasi menutup panel kamera saat live view aktif: bersihkan
-        // status live di server supaya pertanyaan berikutnya tidak memakai
-        // frame lama yang sudah tidak ada kameranya.
+        // Aplikasi menutup panel kamera: bersihkan status lihat/frame di
+        // server supaya pertanyaan berikutnya tidak memakai frame lama.
         if (msg.type === 'live_off') {
           ws._liveView = false;
           ws._frame = null;
           ws._frameFresh = false;
+          ws._frameAt = 0;
           return;
         }
         // --- Mode Live (suara realtime Gemini Live) ---
