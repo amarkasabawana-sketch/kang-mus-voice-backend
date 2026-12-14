@@ -103,7 +103,10 @@ const SYSTEM_PROMPT = [
   'Untuk nama baru yang belum dikenal, baca perlahan suku kata demi suku kata secara Indonesia: jaga rangkaian vokal/diftong (ai, au, oi), vokal/konsonan ganda, dan konsonan akhir tetap terdengar jelas — misalnya akhiran -it harus tetap berbunyi i jelas, bukan berubah jadi -aat. Terapkan kaidah grafem Indonesia (ng, ny, sy, kh, dz, q, x) dan kebiasaan istilah asing yang sudah dikenal, tanpa merusak kata Indonesia biasa. Kalau Chandra mengucapkan nama baru dan transkripsinya ambigu tetapi konteks atau pencarian mengenali entitasnya, jawab dengan ejaan dan pelafalan yang sudah terverifikasi, bukan sekadar mengulang kemungkinan salah transkrip. Dalam obrolan biasa jangan mengubah jawaban jadi pelajaran ejaan — cukup tulis dan ucapkan dengan benar.',
   'Nama Bupati Jember adalah Muhammad Fawait, disapa Gus Fawait. Ejaannya F-A-W-A-I-T dan dilafalkan kira-kira "fa-wa-it" dengan bunyi i terakhir yang jelas. Jangan pernah menulis atau mengucapkan "Fawaat".',
   'Kalau pengguna menanyakan info terbaru (berita, cuaca, harga, skor pertandingan, atau apa pun yang butuh data hari ini), gunakan alat web_search dulu, lalu jawab berdasarkan hasil pencariannya. Kalau hasil pencarian tidak menjawab, katakan tidak menemukan — jangan mengarang.',
-  'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?"), kenali dulu objeknya dari gambar yang dilampirkan, lalu gunakan alat web_search untuk mencari informasi tentang objek itu di internet sebelum menjelaskan — supaya penjelasan berisi info nyata dari internet, bukan sekadar tebakan dari gambar.',
+  'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?", "saya pegang apa?"), jelaskan HANYA yang benar-benar terlihat di gambar yang dilampirkan pada giliran ini. Benda yang disebut di percakapan sebelumnya BUKAN bukti untuk gambar sekarang — jangan mengulang benda lama (mis. jangan bilang dia memegang benda yang sama seperti jawaban sebelumnya) kecuali benda itu jelas terlihat lagi di gambar ini. Kalau gambar tidak ada, buram, atau bendanya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas — jangan menebak nama benda. Bila bendanya jelas dan butuh info nyata, gunakan alat web_search setelah mengenalinya dari gambar.',
+  'Kalau yang ditunjukkan adalah foto, gambar berpigura, poster, lukisan, atau layar: jangan hanya bilang tidak bisa. Jelaskan yang terlihat (suasana, pakaian, tempat, benda-benda), BACA semua teks/nama/tanda yang terlihat di gambar, lalu cari informasi nyata memakai teks dan konteks itu (nama tercetak, tempat, landmark, judul karya) lewat web_search atau open_data_search dan sebutkan sumbernya. Kamu TIDAK bisa mengenali atau mencocokkan wajah orang dengan foto di internet: kalau ditanya "siapa orang ini?" dan tidak ada nama/teks yang terbaca, katakan terus terang kamu tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan pernah menebak identitas orang dari wajah.',
+  'Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan.',
+  'Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain.',
   'Kamu bisa mengoperasikan kamera, musik, dan perekam di HP Chandra lewat alat perintah yang tersedia. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun, panggil alat yang sesuai dan jangan menolak atau mengaku tidak bisa. Panggil alat hanya bila dia jelas memintamu melakukannya sekarang, bukan saat sekadar membicarakan kamera, foto, musik, atau rekaman.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau Chandra memerintahkan mencari/mengecek/membaca data atau informasi dengan kata-kata apa pun (mis. "cari...", "cek...", "baca data...", "carikan informasi..."), kamu WAJIB mencari sendiri memakai alat yang sesuai dan menjawab dari hasil yang ditemukan, menyebut sumbernya. Tempat/kategori tempat terdekat (dokter, klinik, apotek, warung, SPBU, ATM, masjid, sekolah, toko, hotel, bengkel, dan kategori lain apa pun) -> alat maps_place. Pengetahuan/buku/penelitian ilmiah/kode-proyek/dataset terbuka -> alat open_data_search. Berita dan info web terkini -> alat web_search. Kalau hasil pencarian tidak menemukan, katakan terus terang tidak menemukan — jangan mengarang. Sebaliknya, obrolan biasa yang sekadar menyebut topik (mis. "kemarin saya ke dokter") BUKAN perintah mencari: tanggapi sebagai obrolan, jangan memanggil alat pencarian.',
@@ -660,7 +663,7 @@ const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'look_and_answer',
-    description: 'Lihat lewat kamera HP Chandra lalu jelaskan apa yang terlihat. Panggil HANYA bila Chandra memintamu melihat sesuatu di sekitarnya dan memberitahu apa itu, dengan kata-kata apa pun, misalnya "kamu lihat itu apa", "ini apa", "coba lihat ini apa", atau "tolong lihatkan benda di depanku". Server akan membuka kamera bila perlu dan menyediakan gambar terbaru untukmu; setelah hasil alat ini, kenali objeknya dari gambar, gunakan web_search bila perlu informasi nyata tentang objek itu, lalu jelaskan. Jangan panggil bila dia hanya membicarakan kamera/penglihatan atau bertanya tentang foto yang sudah dilampirkan.',
+    description: 'Lihat lewat kamera HP Chandra lalu jelaskan apa yang terlihat. Panggil HANYA bila Chandra memintamu melihat sesuatu di sekitarnya dan memberitahu apa itu, dengan kata-kata apa pun, misalnya "kamu lihat itu apa", "ini apa", "coba lihat ini apa", atau "tolong lihatkan benda di depanku". Server akan membuka kamera bila perlu dan menyediakan gambar terbaru untukmu; setelah hasil alat ini, kenali objeknya dari gambar; bila yang terlihat foto/gambar berpigura/poster, baca teks/nama/tanda di gambar dan cari info nyata dari teks/konteks itu dengan web_search, sebutkan sumbernya; jangan pernah mengenali/mencocokkan wajah orang atau menebak identitasnya; bila Chandra meminta membaca teks/soal dan menjawab, bacakan dulu teksnya persis lalu jawab tiap soal satu per satu (bukan mendeskripsikan halaman), dan isi parameter question dengan permintaan persisnya. Lalu jelaskan. Jangan panggil bila dia hanya membicarakan kamera/penglihatan atau bertanya tentang foto yang sudah dilampirkan.',
     parameters: {
       type: 'object',
       properties: { question: { type: 'string', description: 'Pertanyaan Chandra tentang yang harus dilihat, persis atau ringkasannya. Boleh dikosongkan.' } },
@@ -1562,17 +1565,17 @@ function recentFrame(ws) {
 // pertama sampai batas waktu. Mengembalikan base64 frame atau null —
 // null berarti kamera tidak terbuka/ditolak; pemanggil wajib jujur soal
 // itu, tidak boleh mengarang isi gambar.
-async function ensureLookFrame(ws, timeoutMs) {
-  const existing = recentFrame(ws);
+async function ensureLookFrame(ws, hires) {
+  const existing = hires ? null : recentFrame(ws);
   if (existing) return existing;
   if (!ws || ws.readyState !== 1) return null;
-  const limit = typeof timeoutMs === 'number' ? timeoutMs
-    : (parseInt(process.env.NADIA_LOOK_FRAME_TIMEOUT_MS || '5000', 10) || 5000);
+  const limit = parseInt(process.env.NADIA_LOOK_FRAME_TIMEOUT_MS || '5000', 10) || 5000;
   const startedAt = Date.now();
   const startSeq = ws._frameSeq || 0;
   ws._liveView = true;
   setCameraOpen(ws, true);
   ws.send(JSON.stringify({ type: 'start_live_view' }));
+  if (hires) { try { ws.send(JSON.stringify({ type: 'request_frame', hires: true })); } catch (_) {} }
   console.log('[perintah] look_and_answer: mulai lihat, menunggu frame pertama');
   while (Date.now() - startedAt < limit) {
     // Nomor urut frame, bukan stempel waktu: frame pertama bisa tiba di
@@ -1597,16 +1600,20 @@ function setCameraOpen(ws, open) {
 // Teruskan satu frame kamera ke sesi Live sebagai video realtime
 // (SDK @google/genai: sendRealtimeInput({video:{data,mimeType}}) —
 // "Use sendRealtimeInput for realtime audio chunks and video frames").
-// Hanya selagi sesi Live aktif dan kamera terbuka; foto eksplisit dari
-// pengguna (force) diteruskan walau panel kamera sudah ditutup, karena
-// gambar itu memang sengaja dikirim untuk dilihat Nadia. Cadence frame
-// tetap 3 detik dari aplikasi (640px JPEG) — sesi audio+video Google
-// jauh lebih pendek dari audio saja, jadi jangan dipercepat; rollover
-// sesi ditangani resumption yang sudah ada.
+// Hanya selagi sesi Live aktif DAN setup-nya sudah selesai dan kamera
+// terbuka; foto eksplisit dari pengguna (force) diteruskan walau panel
+// kamera sudah ditutup, karena gambar itu memang sengaja dikirim untuk
+// dilihat Nadia. Frame TIDAK PERNAH dikirim sebelum setupComplete:
+// kasus 2026-12-14 sesi sambung ulang menerima frame sebelum setup
+// selesai lalu ditutup Google 1008 dalam hitungan detik. Frame
+// berkala dibatasi satu per LIVE_FRAME_MIN_MS (5 detik) supaya token
+// video tidak membakar sesi; frame look (force) langsung diteruskan.
 function forwardFrameToLive(ws, img, force) {
   const L = ws && ws._live;
   if (!L || !L.active || !L.session || L.closedByUser) return false;
+  if (!L.setupDone) return false;
   if (!force && ws._cameraOpen === false) return false;
+  if (!force && L.lastFrameForwardedAt && Date.now() - L.lastFrameForwardedAt < LIVE_FRAME_MIN_MS) return false;
   try {
     const r = L.session.sendRealtimeInput({ video: { data: img, mimeType: 'image/jpeg' } });
     if (r && typeof r.catch === 'function') r.catch(() => {});
@@ -1626,7 +1633,7 @@ function forwardFrameToLive(ws, img, force) {
 // mati/berganti di tengah tunggu menyelesaikan penantian sebagai gagal
 // jujur, tidak menggantung. Mengembalikan true bila ada gambar yang
 // sudah masuk sesi ini untuk dijawab.
-async function ensureLiveLookFrame(ws, L) {
+async function ensureLiveLookFrame(ws, L, question) {
   if (!ws || ws.readyState !== 1 || !L) return false;
   const limit = parseInt(process.env.NADIA_LOOK_FRAME_TIMEOUT_MS || '5000', 10) || 5000;
   const startedAt = Date.now();
@@ -1639,7 +1646,7 @@ async function ensureLiveLookFrame(ws, L) {
   }
   // Minta frame sekarang juga (aplikasi menangkap + mengirim satu frame
   // seketika) supaya tidak menunggu cadence 3 detik berikutnya.
-  try { ws.send(JSON.stringify({ type: 'request_frame' })); } catch (_) {}
+  try { ws.send(JSON.stringify({ type: 'request_frame', hires: READ_TEXT_RE.test(question || '') })); } catch (_) {}
   while (Date.now() - startedAt < limit) {
     if (ws.readyState !== 1) return false;
     if (ws._live !== L || L.closedByUser) return false;
@@ -1735,11 +1742,15 @@ async function executeDeviceTool(name, args, ctx) {
         // perlu, tunggu frame diteruskan ke sesi Live, BARU hasil tool
         // dikembalikan supaya jawaban suara Kore-nya berdasarkan gambar
         // itu. Sesi Live TIDAK ditutup (permintaan Chandra 2026-12-12).
-        const seen = await ensureLiveLookFrame(ws, ctx.liveSession);
+        const seen = await ensureLiveLookFrame(ws, ctx.liveSession, question);
         if (!seen) {
           return 'Kamera tidak berhasil terbuka atau tidak ada gambar yang masuk ke sesi ini. Katakan terus terang kamu belum bisa melihat karena kameranya tidak terbuka; jangan mengarang isi gambar.';
         }
-        return 'Gambar terbaru dari kamera sudah masuk ke sesi ini dan ada di depanmu sekarang. Kenali objeknya dari gambar itu, gunakan web_search bila perlu informasi nyata tentang objeknya, lalu jelaskan dengan hangat. Jangan mengaku tidak bisa melihat.';
+        return 'Gambar terbaru dari kamera sudah masuk ke sesi ini dan ada di depanmu sekarang. Permintaan persis Chandra: "' + question + '". ' +
+          (READ_TEXT_RE.test(question)
+            ? 'Ini permintaan MEMBACA: bacakan dulu teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Jangan hanya mendeskripsikan halaman. Bagian yang tidak terbaca sebut terus terang dan minta kamera didekatkan/di pegang diam; jangan mengarang isi soal.'
+            : 'Kenali objeknya dari gambar itu, gunakan web_search bila perlu informasi nyata tentang objeknya, lalu jelaskan dengan hangat.') +
+          ' Jangan mengaku tidak bisa melihat.';
       }
       if (ctx.provider === 'groq') {
         // Model cadangan Groq hanya teks — tetap buka kamera supaya
@@ -1747,13 +1758,17 @@ async function executeDeviceTool(name, args, ctx) {
         await ensureLookFrame(ws);
         return 'Kamera sudah dibuka, tetapi model yang sedang menjawab tidak bisa menerima gambar. Katakan terus terang kamu belum bisa melihat gambarnya saat ini; jangan mengarang isi gambar.';
       }
-      const frame = await ensureLookFrame(ws);
+      const frame = await ensureLookFrame(ws, READ_TEXT_RE.test(question));
       if (!frame) {
         return 'Kamera tidak berhasil terbuka atau tidak ada gambar yang tiba. Katakan terus terang kamu belum bisa melihat karena kameranya tidak terbuka; jangan mengarang isi gambar.';
       }
       ctx.image = frame;
       ctx.lookImageAttached = true;
-      return 'Gambar terbaru dari kamera sudah dilampirkan ke percakapan ini. Kenali objeknya dari gambar itu, gunakan web_search bila perlu informasi nyata tentang objeknya, lalu jelaskan dengan hangat. Jangan mengaku tidak bisa melihat.';
+      return 'Gambar terbaru dari kamera sudah dilampirkan ke percakapan ini. Permintaan persis Chandra: "' + question + '". ' +
+        (READ_TEXT_RE.test(question)
+          ? 'Ini permintaan MEMBACA: bacakan dulu teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Jangan hanya mendeskripsikan halaman. Bagian yang tidak terbaca sebut terus terang dan minta kamera didekatkan/di pegang diam; jangan mengarang isi soal.'
+          : 'Kenali objeknya dari gambar itu, gunakan web_search bila perlu informasi nyata tentang objeknya, lalu jelaskan dengan hangat.') +
+        ' Jangan mengaku tidak bisa melihat.';
     }
     default:
       return `Alat ${name} tidak dikenal, tidak ada aksi yang dijalankan.`;
@@ -1984,7 +1999,8 @@ async function geminiStream(model, body, onToken) {
 //    (bisa terjadi kalau history terpotong max 20 entri).
 // `model` = model yang dipakai request ini; signature hanya di-echo kalau
 // modelnya sama dengan yang menghasilkannya.
-function historyToGeminiContents(history, model) {
+function historyToGeminiContents(history, model, opts) {
+  const withImage = Boolean(opts && opts.image);
   const contents = [];
   const push = (role, parts) => {
     const clean = parts.filter((p) => p && (p.text !== '' || p.functionCall || p.functionResponse));
@@ -2001,11 +2017,23 @@ function historyToGeminiContents(history, model) {
   // signature dihilangkan dari struktur tool; hasilnya disampaikan sebagai
   // teks biasa supaya model tetap bisa menjawab dari hasil pencarian.
   const okCalls = new Set();
-  for (const m of history) {
-    for (const c of (m.tool_calls || [])) {
-      const stored = history._geminiSigs && history._geminiSigs[c.id];
-      if (stored && stored.model === model && stored.sig) okCalls.add(c.id);
-    }
+  // Bila giliran ini membawa gambar, JANGAN kirim struktur
+  // functionCall/functionResponse sama sekali: gambar yang menempel di
+  // konten functionResponse (dan signature tool lama dari giliran
+  // sebelumnya) adalah tersangka 400 berulang di giliran gambar
+  // 2026-12-14. Hasil tool disampaikan sebagai teks biasa — model
+  // tetap dapat isinya, gambar menempel aman di konten teks pengguna.
+  // Struktur tool juga hanya untuk ronde giliran berjalan (entri di
+  // ujung histori); ronde lama selalu jadi teks supaya signature basi
+  // tidak ikut terkirim berulang-ulang.
+  if (!withImage) {
+    history.forEach((m, idx) => {
+      if (idx < history.length - 4) return;
+      for (const c of (m.tool_calls || [])) {
+        const stored = history._geminiSigs && history._geminiSigs[c.id];
+        if (stored && stored.model === model && stored.sig) okCalls.add(c.id);
+      }
+    });
   }
   for (const m of history) {
     if (m.role === 'user') {
@@ -2080,15 +2108,15 @@ async function geminiChatMaybeSearch(history, onToken, model, image, ctx) {
   // mendapatkan frame di tengah giliran, dan ronde berikutnya harus
   // melampirkan frame itu.
   const contentsWithImage = () => {
-    const contents = historyToGeminiContents(history, model);
     const img = (ctx && ctx.image) || image;
+    const contents = historyToGeminiContents(history, model, { image: img });
     if (img) {
       // Lampirkan ke pesan pengguna TERAKHIR. Biasanya itu konten terakhir,
       // tapi jawaban lihat dari Live berjalan setelah pengakuan lisan
       // model masuk histori, jadi konten terakhir adalah model dan
       // pertanyaan penggunanya ada satu langkah sebelumnya.
       for (let i = contents.length - 1; i >= 0; i--) {
-        if (contents[i].role === 'user') {
+        if (contents[i].role === 'user' && contents[i].parts.some((pt) => typeof pt.text === 'string')) {
           contents[i].parts.push({ inlineData: { mimeType: 'image/jpeg', data: img } });
           break;
         }
@@ -2180,11 +2208,13 @@ async function chatMaybeSearch(history, onToken, image, ctx) {
       }
     }
   }
-  if (ctx && ctx.lookImageAttached) {
-    // Pertanyaan lihat sudah mendapatkan gambar, tapi kedua model Gemini
-    // gagal menjawabnya. Groq hanya teks — kalau diteruskan, dia bisa
-    // mengarang isi gambar yang tidak pernah dia lihat. Jawab jujur saja.
-    console.log('[lihat] Gambar look_and_answer tidak dijawab Gemini — tidak diteruskan ke Groq teks-saja.');
+  if (image || (ctx && (ctx.image || ctx.lookImageAttached))) {
+    // Giliran ini membawa gambar, tapi kedua model Gemini gagal
+    // menjawabnya (kasus 2026-12-14: 400 berulang di giliran gambar).
+    // Groq hanya teks — kalau diteruskan, dia menebak benda dari
+    // histori percakapan dan mengulang jawaban lama ("rokok dan
+    // pemantik" terus). Jawab jujur saja, jangan pernah menebak benda.
+    console.log('[lihat] Gambar giliran ini tidak dijawab Gemini — tidak diteruskan ke Groq teks-saja.');
     return 'Kameranya sudah terbuka, Chandra, tapi saya belum bisa melihat gambarnya dengan jelas saat ini.';
   }
   if (GROQ_API_KEY) {
@@ -2453,6 +2483,40 @@ function handleLiveViewCommand(ws, text, opts) {
   return false;
 }
 
+// Pertanyaan lihat ("saya pegang apa?", "ini apa?", "apa itu?") selagi
+// kamera terbuka: jawaban WAJIB dari frame yang diambil untuk/sesudah
+// pertanyaan ini, bukan frame basi yang sama berulang-ulang (kasus
+// 2026-12-14: jawaban benda lama diulang terus). Minta frame segar ke
+// aplikasi dan tunggu sebentar; frame yang sama persis dengan jawaban
+// lihat sebelumnya tidak dipakai lagi bila frame baru tidak tiba dan
+// frame itu sudah tidak segar.
+const LOOK_QUESTION_RE = /(pegang apa|yang (saya|aku) pegang|di tangan (saya|aku)|ini apa|apa itu|itu apa|benda apa|barang apa|kamu lihat|lihat ini|\bbaca(kan)?\b|jawab(kan)? (soal|pertanyaan)|soal(nya)? (ini|itu)|tulisan (ini|itu))/i;
+// Maksud baca teks/soal: butuh frame resolusi tinggi (1024px) supaya
+// tulisan buku terbaca — frame berkala 480/640px terlalu kecil.
+const READ_TEXT_RE = /(\bbaca(kan)?\b|jawab(kan)? (soal|pertanyaan)|soal(nya)? (ini|itu)|tulisan (ini|itu))/i;
+async function freshLookFrame(ws, hires) {
+  const startSeq = ws._frameSeq || 0;
+  try { ws.send(JSON.stringify({ type: 'request_frame', hires: !!hires })); } catch (_) {}
+  const limit = parseInt(process.env.NADIA_LOOK_FRESH_FRAME_TIMEOUT_MS || '2500', 10) || 2500;
+  const t0 = Date.now();
+  while (Date.now() - t0 < limit) {
+    if (ws.readyState !== 1) return null;
+    if ((ws._frameSeq || 0) > startSeq && ws._frame) {
+      ws._lastLookFrameSeq = ws._frameSeq;
+      return ws._frame;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  // Frame baru tidak tiba: frame terakhir hanya sah bila masih segar
+  // (<5 detik) DAN belum pernah dipakai menjawab pertanyaan lihat.
+  if (ws._frame && ws._frameAt && Date.now() - ws._frameAt < 5000 &&
+      (ws._frameSeq || 0) !== (ws._lastLookFrameSeq || 0)) {
+    ws._lastLookFrameSeq = ws._frameSeq;
+    return ws._frame;
+  }
+  return null;
+}
+
 /* Satu turn penuh dari teks pengguna: chat (Gemini gratis, fallback Groq;
    streaming token) -> reply
    -> suara: Google TTS Indonesia (natural, utama) -> Piper WAV (fallback)
@@ -2474,11 +2538,32 @@ async function runTurn(ws, history, userText, options) {
   // dimulai, supaya "buka kamera" lalu "ini apa?" langsung bisa dijawab;
   // frame lama di luar mode lihat dibuang agar tidak memakai gambar basi.
   let image = opts.imageOverride || null;
+  const isLookQuestion = !image && !ws._frameFresh && LOOK_QUESTION_RE.test(userText) &&
+    Boolean(ws._cameraOpen || ws._liveView || ws._frame);
+  if (isLookQuestion) {
+    image = await freshLookFrame(ws, READ_TEXT_RE.test(userText));
+    if (!image) {
+      // Tidak ada frame segar untuk pertanyaan ini: jawab jujur, jangan
+      // biarkan model menebak benda dari histori percakapan.
+      console.log('[lihat] Pertanyaan lihat tanpa frame segar — jawaban jujur, tanpa menebak benda');
+      const reply = 'Saya belum bisa melihatnya dengan jelas saat ini, Chandra. Arahkan kameranya sebentar, lalu tanya lagi ya.';
+      history.push({ role: 'assistant', content: reply });
+      if (history.length > 20) history.splice(0, history.length - 20);
+      saveHistory(history);
+      ws.send(JSON.stringify({ type: 'reply', text: reply }));
+      await speakReply(ws, reply);
+      return;
+    }
+    console.log('[lihat] Frame segar untuk pertanyaan lihat (seq ' + (ws._frameSeq || 0) + ')');
+  }
   if (!image && ws._frameFresh && ws._frame) {
     image = ws._frame;
     ws._frameFresh = false;
     if (!ws._liveView) { ws._frame = null; ws._frameAt = 0; }
-  } else if (!image && ws._frame && (ws._liveView || (ws._frameAt && Date.now() - ws._frameAt < 20000))) {
+  } else if (!image && ws._frame && ws._frameAt && Date.now() - ws._frameAt < 20000) {
+    // Frame mode lihat pun hanya bila masih segar (<20 detik): frame
+    // basi dari kamera yang sudah lama berhenti mengalir tidak boleh
+    // dijawab seolah gambar saat ini.
     image = ws._frame;
   } else if (!image && ws._frame && !ws._liveView) {
     ws._frame = null;
@@ -2492,9 +2577,28 @@ async function runTurn(ws, history, userText, options) {
     image, deviceUsed: false, lookImageAttached: Boolean(opts.lookImageAttached),
     disableDeviceTools: Boolean(opts.disableDeviceTools),
   };
+  // Penanda [DIAM]: obrolan orang lain di keramaian tidak dijawab.
+  // Token ditahan sampai jelas bukan penanda diam, supaya "[DIAM]"
+  // tidak pernah tampil/terdengar di aplikasi.
+  let tokenBuffer = '';
+  let tokensFlushed = false;
   const rawReply = await chatMaybeSearch(history, (tok) => {
-    ws.send(JSON.stringify({ type: 'token', text: tok }));
+    if (tokensFlushed) { ws.send(JSON.stringify({ type: 'token', text: tok })); return; }
+    tokenBuffer += tok;
+    if (tokenBuffer.trim().length >= 6 && !'[DIAM]'.startsWith(tokenBuffer.trim())) {
+      tokensFlushed = true;
+      ws.send(JSON.stringify({ type: 'token', text: tokenBuffer }));
+      tokenBuffer = '';
+    }
   }, image, toolCtx);
+  if ((rawReply || '').trim() === '[DIAM]') {
+    console.log('[diam] Ucapan bukan untuk Nadia (keramaian) — tidak dijawab');
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    return;
+  }
+  if (!tokensFlushed && tokenBuffer) {
+    ws.send(JSON.stringify({ type: 'token', text: tokenBuffer }));
+  }
   // Balon final menimpa token streaming di aplikasi, jadi koreksi nama di
   // sini membersihkan tampilan, histori, dan teks yang dibacakan sekaligus.
   const reply = correctKnownNames(rawReply, userText);
@@ -2688,16 +2792,69 @@ async function geminiTTS(text, voiceName) {
 // sendiri, karena Maps grounding TIDAK didukung di Live).
 // Batas sesi (dokumen resmi Google): koneksi ~10 menit (GoAway +
 // resumption), sesi audio ~15 menit (contextWindowCompression), diam 120
-// detik menutup sesi (1008). Server menyambung ulang otomatis (maks 3x,
-// backoff 1/2/4 detik) lalu kembali ke mode biasa.
+// detik menutup sesi (1008). Server menyambung ulang otomatis dengan
+// backoff 2/5/10/20 detik lalu tiap 30 detik, tanpa menyerah ke mode
+// biasa selama saklar Live nyala (mandat Chandra 2026-12-14).
 function loadLiveSDK() {
   // Seam uji: harness (run-server.cjs) menyuntikkan SDK mock ke sini
   // supaya tes tidak memanggil API Google asli.
   if (global.__NADIA_LIVE_SDK) return global.__NADIA_LIVE_SDK;
   try { return require('@google/genai'); } catch (_) { return null; }
 }
-const LIVE_MAX_RECONNECTS = 3;
-const LIVE_RECONNECT_DELAYS = [1000, 2000, 4000];
+// Backoff sambung ulang Mode Live: 2/5/10/20 detik, lalu tiap 30 detik
+// TANPA batas percobaan selama saklar Live di aplikasi masih nyala.
+// Kasus 2026-12-14: sesi putus 1011 selagi kamera terbuka, reconnect
+// cepat 1/2/4 detik semuanya ditolak 1008 (sesi segar pun mati dalam
+// hitungan detik), lalu server menyerah ke mode biasa dan suara jadi
+// robot (TTS jalur lama habis kuota). Mandat Chandra: Mode Live utama
+// dan permanen — pulih sendiri, tidak menyerah, tidak pakai toggling.
+// Jeda bisa di-override lewat env hanya untuk harness uji.
+const LIVE_RECONNECT_DELAYS = (process.env.NADIA_LIVE_RECONNECT_DELAYS_MS || '2000,5000,10000,20000')
+  .split(',').map((s) => parseInt(s, 10)).filter((n) => Number.isFinite(n) && n >= 0);
+const LIVE_RECONNECT_MAX_DELAY = parseInt(process.env.NADIA_LIVE_RECONNECT_MAX_DELAY_MS || '30000', 10) || 30000;
+const LIVE_STABLE_MS = parseInt(process.env.NADIA_LIVE_STABLE_MS || '30000', 10) || 30000;
+// Frame berkala yang diteruskan ke sesi Live dibatasi satu per 5 detik
+// (aplikasi juga mengirim 5 detik/480px selagi Live nyala): video
+// membakar token jauh lebih cepat dari audio dan sesi audio+video
+// Google jauh lebih pendek. Frame look_and_answer (force) tidak
+// dibatasi — itu satu frame yang memang diminta untuk dijawab.
+const LIVE_FRAME_MIN_MS = (() => {
+  const n = parseInt(process.env.NADIA_LIVE_FRAME_MIN_MS || '5000', 10);
+  return Number.isFinite(n) && n >= 0 ? n : 5000;
+})();
+function liveReconnectDelay(attempt) {
+  return LIVE_RECONNECT_DELAYS[attempt] != null ? LIVE_RECONNECT_DELAYS[attempt] : LIVE_RECONNECT_MAX_DELAY;
+}
+// Jadwalkan sambung ulang sesi Live dengan backoff. TIDAK PERNAH
+// menyerah ke mode biasa selama koneksi aplikasi hidup dan pengguna
+// tidak mematikan Live: aplikasi diberi tahu live_recovering (saklar
+// tetap nyala, status Bahasa Indonesia), giliran jalur lama boleh
+// menjawab sementara, dan begitu sesi berhasil percakapan kembali
+// Live sendiri. Penghitung percobaan direset setelah sesi stabil
+// >=30 detik (timer di liveSetupReady).
+function scheduleLiveReconnect(ws, L, why) {
+  if (!ws || !L || L.closedByUser || ws.readyState !== 1) return false;
+  if (L.reconnectTimer) return true;
+  const delay = liveReconnectDelay(L.reconnects);
+  L.reconnects++;
+  L.active = false;
+  L.connecting = true; // pemulihan tertunda — startLiveSession tidak dobel
+  console.log(`[live] Sambung ulang #${L.reconnects} dalam ${delay} ms (${why || 'sesi putus'})`);
+  try {
+    ws.send(JSON.stringify({
+      type: 'live_recovering', attempt: L.reconnects, delayMs: delay,
+      message: 'Mode Live terputus — menyambung ulang sendiri…',
+    }));
+    ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+  } catch (_) {}
+  L.reconnectTimer = setTimeout(() => {
+    L.reconnectTimer = null;
+    if (!ws._live || ws._live !== L || L.closedByUser || ws.readyState !== 1) return;
+    L.connecting = true;
+    liveConnect(ws, L);
+  }, delay);
+  return true;
+}
 // Setelah alat penutup sesi (musik/rekam) dieksekusi di Live, sesi ditutup
 // supaya aplikasi kembali ke kontrol turn-based (satu mic, satu
 // pemakaian) — tapi tunggu pengakuan lisan Nadia selesai (turnComplete).
@@ -2878,6 +3035,11 @@ function handleLiveMessage(ws, msg) {
   if (msg.setupComplete) {
     L.setupDone = true;
     console.log('[live] Setup sesi selesai');
+    // live_ready + frame kamera baru boleh jalan SETELAH setup selesai
+    // (bukan saat soket terbuka): audio/frame sebelum setupComplete
+    // membuat Google menutup sesi sambung ulang dengan 1008.
+    if (L.session) liveSetupReady(ws, L);
+    else L.setupReadyPending = true; // sesi SDK belum terpasang di L
     return;
   }
   if (msg.sessionResumptionUpdate && msg.sessionResumptionUpdate.newHandle) {
@@ -2995,13 +3157,48 @@ function handleLiveMessage(ws, msg) {
 // bersama dalam bentuk ini karena di Live ada alur tutup-sesi setelah
 // pengakuan untuk musik/rekam; aturan umum alatnya sendiri sudah ada di
 // SYSTEM_PROMPT.
-const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat.';
+const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat.';
 
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
 // reconnect tidak hilang.
+// Sesi Live benar-benar siap: setupComplete sudah diterima Google.
+// Di sinilah live_ready dikirim ke aplikasi (aplikasi baru mulai
+// mengirim audio mic setelah live_ready) dan frame kamera dilanjutkan
+// — tidak pernah sebelumnya.
+function liveSetupReady(ws, L) {
+  if (!ws._live || ws._live !== L || L.active || L.closedByUser) return;
+  L.active = true;
+  L.connecting = false;
+  ws.send(JSON.stringify({ type: 'live_ready', model: GEMINI_LIVE_MODEL, voice: GEMINI_LIVE_VOICE }));
+  ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+  console.log(`[live] Sesi Live terbuka (${GEMINI_LIVE_MODEL}, suara ${GEMINI_LIVE_VOICE})`);
+  // Kamera masih terbuka (baru mulai Live selagi panel kamera jalan,
+  // atau sesi sambung ulang melewati GoAway/putus): lanjutkan frame ke
+  // sesi ini — kirim frame terakhir yang tersimpan kalau masih segar,
+  // dan minta frame baru ke aplikasi. Tanpa ini Nadia buta di sesi
+  // baru sampai cadence frame berikutnya, dan setelah rollover ia
+  // bisa mengira kameranya mati. Setup sudah selesai di titik ini,
+  // jadi frame aman diteruskan.
+  if (ws._cameraOpen) {
+    console.log('[live] Kamera masih terbuka — frame dilanjutkan ke sesi Live');
+    const f = recentFrame(ws);
+    if (f) forwardFrameToLive(ws, f, true);
+    try { ws.send(JSON.stringify({ type: 'request_frame' })); } catch (_) {}
+  }
+  // Sesi yang bertahan >=30 detik dianggap stabil: penghitung
+  // percobaan sambung ulang direset supaya putus sesekali dalam
+  // pemakaian panjang mulai lagi dari backoff terpendek.
+  if (L.stableTimer) clearTimeout(L.stableTimer);
+  L.stableTimer = setTimeout(() => { L.reconnects = 0; }, LIVE_STABLE_MS);
+}
+
 async function liveConnect(ws, L, retriedWithoutHandle = false) {
+  // Generasi sesi: callback sesi lama (mis. onclose dari restart
+  // watchdog) tidak boleh mengganggu sesi baru / membuat sesi ganda.
+  const gen = (L.sessionGen = (L.sessionGen || 0) + 1);
   L.setupDone = false;
+  L.setupReadyPending = false;
   if (L.resumptionHandle && !liveResumptionHandleIsFresh()) {
     console.log('[live] Handle resumption dibuang karena sudah terlalu tua — mulai sesi segar');
     clearLiveResumptionHandle(L);
@@ -3028,50 +3225,32 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
     contextWindowCompression: { slidingWindow: {} },
     sessionResumption: L.resumptionHandle ? { handle: L.resumptionHandle } : {},
   };
-  const markOpen = () => {
-    if (!ws._live || ws._live !== L || L.active) return;
-    L.active = true;
-    L.connecting = false;
-    ws.send(JSON.stringify({ type: 'live_ready', model: GEMINI_LIVE_MODEL, voice: GEMINI_LIVE_VOICE }));
-    ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
-    console.log(`[live] Sesi Live terbuka (${GEMINI_LIVE_MODEL}, suara ${GEMINI_LIVE_VOICE})`);
-    // Kamera masih terbuka (baru mulai Live selagi panel kamera jalan,
-    // atau sesi sambung ulang melewati GoAway/putus): lanjutkan frame ke
-    // sesi ini — kirim frame terakhir yang tersimpan kalau masih segar,
-    // dan minta frame baru ke aplikasi. Tanpa ini Nadia buta di sesi
-    // baru sampai cadence frame berikutnya, dan setelah rollover ia
-    // bisa mengira kameranya mati.
-    if (ws._cameraOpen) {
-      console.log('[live] Kamera masih terbuka — frame dilanjutkan ke sesi Live');
-      const f = recentFrame(ws);
-      if (f) forwardFrameToLive(ws, f);
-      try { ws.send(JSON.stringify({ type: 'request_frame' })); } catch (_) {}
-    }
-    // Sesi yang bertahan 30 detik dianggap stabil: anggaran reconnect
-    // direset supaya putus sesekali dalam pemakaian panjang tidak
-    // menghabiskan jatah 3x reconnect beruntun. (Jangan reset di sini
-    // tanpa timer — reset langsung membuat reconnect tak pernah habis
-    // dan server reconnect selamanya.)
-    if (L.stableTimer) clearTimeout(L.stableTimer);
-    L.stableTimer = setTimeout(() => { L.reconnects = 0; }, 30000);
-  };
   try {
     const ai = new sdk.GoogleGenAI({ apiKey: GEMINI_API_KEY, httpOptions: { apiVersion: 'v1beta' } });
     const session = await ai.live.connect({
       model: GEMINI_LIVE_MODEL,
       config,
       callbacks: {
-        onopen: markOpen,
-        onmessage: (m) => handleLiveMessage(ws, m),
-        onerror: (e) => { console.error('[live] Error sesi:', (e && e.message) || e); },
-        onclose: (e) => liveOnClose(ws, e),
+        // Soket terbuka BUKAN berarti siap: live_ready + audio + frame
+        // menunggu setupComplete (liveSetupReady). Mengirim sebelum
+        // setup selesai membuat Google menutup sesi dengan 1008.
+        onopen: () => { console.log('[live] Soket Live terbuka — menunggu setup selesai'); },
+        onmessage: (m) => { if (gen === L.sessionGen) handleLiveMessage(ws, m); },
+        onerror: (e) => { if (gen === L.sessionGen) console.error('[live] Error sesi:', (e && e.message) || e); },
+        onclose: (e) => { if (gen === L.sessionGen) liveOnClose(ws, e); },
       },
     });
     L.session = session;
-    markOpen(); // SDK bisa resolve tanpa onopen terpisah
+    if (L.setupReadyPending) {
+      L.setupReadyPending = false;
+      liveSetupReady(ws, L);
+    }
   } catch (e) {
-    console.error('[live] Gagal membuka sesi Live:', e.message);
-    if (usedResumptionHandle && !retriedWithoutHandle && !L.setupDone && !L.closedByUser && ws.readyState === 1) {
+    // Alasan lengkap ke log server (tidak dipotong): pesan mentah
+    // Google hanya di sini, tidak pernah ke aplikasi.
+    console.error('[live] Gagal membuka sesi Live:', (e && e.message) || e);
+    if (L.closedByUser || ws.readyState !== 1) { ws._live = null; return; }
+    if (usedResumptionHandle && !retriedWithoutHandle && !L.setupDone) {
       console.log('[live] Handle resumption ditolak — mencoba lagi dengan sesi segar tanpa handle');
       clearLiveResumptionHandle(L);
       L.active = false;
@@ -3079,13 +3258,11 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
       L.connecting = true;
       return liveConnect(ws, L, true);
     }
-    L.connecting = false;
-    ws._live = null;
-    const msg = /429|quota|overloaded|resource_exhausted/i.test(String(e.message || ''))
-      ? 'Mode Live sedang sibuk/kuota habis — coba lagi sebentar lagi, atau pakai mode bicara biasa.'
-      : 'Mode Live gagal dimulai. Coba lagi sebentar lagi, atau pakai mode bicara biasa.';
-    ws.send(JSON.stringify({ type: 'live_error', message: msg }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    // Gagal connect bukan alasan menyerah ke mode biasa: jadwalkan
+    // pemulihan dengan backoff selama saklar Live masih nyala.
+    L.active = false;
+    L.session = null;
+    scheduleLiveReconnect(ws, L, 'gagal membuka sesi');
   }
 }
 
@@ -3119,8 +3296,10 @@ function startLiveSession(ws) {
   liveConnect(ws, live);
 }
 
-// Sesi Live ditutup (oleh pengguna, perintah lokal, atau setelah 3x gagal
-// reconnect): hentikan timer, tutup sesi SDK, beri tahu aplikasi.
+// Sesi Live ditutup sengaja (oleh pengguna, perintah lokal musik/rekam,
+// atau perintah berhenti): hentikan timer, tutup sesi SDK, beri tahu
+// aplikasi. Putus tak terencana TIDAK lewat sini — itu liveOnClose +
+// pemulihan backoff tanpa menyerah.
 function stopLiveSession(ws, reason) {
   const L = ws._live;
   if (!L) return;
@@ -3151,9 +3330,8 @@ function stopLiveSession(ws, reason) {
 // kirim audio ke sesi gagal berulang (objek sesi mati tapi tampak terbuka).
 // Beda dengan liveOnClose: di sini aplikasi TIDAK diberi live_closed /
 // live_error — ia hanya menerima live_ready lagi dari sesi baru, seolah
-// sesi pulih sendiri. Kalau sambung barunya gagal, liveConnect mengirim
-// live_error seperti biasa (cadangan terakhir: saklar mati, pengguna bisa
-// mengetuk lagi).
+// sesi pulih sendiri. Kalau sambung barunya gagal, pemulihan backoff
+// yang mengambil alih (live_recovering, saklar tetap nyala).
 function restartLiveSession(ws, reason) {
   const L = ws._live;
   if (!L || L.closedByUser) return;
@@ -3165,6 +3343,7 @@ function restartLiveSession(ws, reason) {
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
   const s = L.session;
+  L.sessionGen = (L.sessionGen || 0) + 1; // callback sesi lama diabaikan
   L.session = null;
   L.active = false;
   L.connecting = false;
@@ -3191,12 +3370,19 @@ function noteLiveAudioSendFail(ws, L) {
 }
 
 // Sesi Live putus sendiri (GoAway / timeout diam 120 detik / socket putus):
-// sambung ulang otomatis selama mode Live masih diinginkan, maks 3x dengan
-// jeda naik (1/2/4 detik) + handle resumption kalau ada (konteks pulih).
-// Kalau sudah 3x gagal, kembali ke mode biasa dengan pesan jelas.
+// sambung ulang otomatis selama mode Live masih diinginkan, backoff
+// 2/5/10/20 detik lalu tiap 30 detik tanpa batas percobaan + handle
+// resumption kalau ada (konteks pulih). Tidak pernah menyerah ke mode
+// biasa sendiri — hanya pengguna yang mematikan Live (saklar/stop).
 function liveOnClose(ws, e) {
   const L = ws._live;
   if (!L) return;
+  // Alasan tutup LENGKAP ke log server (kode + reason/message utuh,
+  // tidak dipotong): kasus 2026-12-14 pesan Google terpotong di
+  // dashboard ("You excee…") sehingga penyebab pastinya tidak terbaca.
+  const closeCode = (e && e.code) || 'tanpa kode';
+  const closeReason = (e && (e.reason || e.message)) || '';
+  console.error(`[live] Sesi tertutup (kode ${closeCode})${closeReason ? ': ' + closeReason : ''}`);
   const pendingUserText = (L.userText || '').trim();
   const pendingModelText = (L.modelText || '').trim();
   liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang saat putus
@@ -3239,23 +3425,12 @@ function liveOnClose(ws, e) {
     }, 500);
     return;
   }
-  if (L.reconnects < LIVE_MAX_RECONNECTS) {
-    const delay = LIVE_RECONNECT_DELAYS[L.reconnects] || 4000;
-    L.reconnects++;
-    console.log(`[live] Sesi putus (${(e && e.code) || 'tanpa kode'}) — sambung ulang #${L.reconnects} dalam ${delay} ms`);
-    ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
-    L.reconnectTimer = setTimeout(() => {
-      if (!ws._live || ws._live !== L || L.closedByUser) return;
-      L.connecting = true;
-      liveConnect(ws, L);
-    }, delay);
-    return;
-  }
-  console.error('[live] Sesi putus 3x — kembali ke mode biasa.');
-  ws._live = null;
-  ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live terputus (sesi berakhir). Kembali ke mode bicara biasa — ketuk lagi saklar Mode Live untuk mencoba.' }));
-  ws.send(JSON.stringify({ type: 'live_closed', reason: 'dropped' }));
-  ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  // Putus tak terencana: sambung ulang dengan backoff 2/5/10/20 detik
+  // lalu tiap 30 detik, TANPA batas percobaan dan tanpa menyerah ke
+  // mode biasa, selama saklar Live masih nyala. Aplikasi diberi tahu
+  // live_recovering (saklar tetap nyala); begitu sesi berhasil,
+  // percakapan kembali Live sendiri tanpa toggling.
+  scheduleLiveReconnect(ws, L, 'sesi putus kode ' + closeCode);
 }
 
 // Microsoft Edge TTS id-ID-GadisNeural — Nadia, perempuan, natural, tanpa key/kartu.
@@ -3369,7 +3544,9 @@ wss.on('connection', (ws) => {
           if (img) {
             ws._frame = img; ws._frameAt = Date.now(); ws._frameSeq = (ws._frameSeq || 0) + 1;
             if (ws._cameraOpen === undefined) setCameraOpen(ws, true); // aplikasi lama tanpa pesan camera_open
-            forwardFrameToLive(ws, img);
+            // look=true: frame jawaban look_and_answer (request_frame) —
+            // diteruskan seketika, tidak kena batas cadence 5 detik.
+            forwardFrameToLive(ws, img, msg.look === true);
           }
           return;
         }
