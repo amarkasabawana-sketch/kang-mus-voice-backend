@@ -392,6 +392,10 @@ function persistableHistory(history) {
   // Balasan lama yang salah menulis Gus Fawaat dibersihkan sebelum disimpan
   // (konteks dari pesan tetangga); transkrip Chandra tidak diubah.
   return history.map((m, i) => {
+    // Tag koordinat GPS tidak pernah ikut tersimpan ke histori/disk.
+    if (m && m.role === 'user' && typeof m.content === 'string' && m.content.includes('[lokasi saya:')) {
+      return { ...m, content: m.content.replace(/\s*\[lokasi saya:[^\]]*\]/g, '').trim() };
+    }
     if (!m || m.role !== 'assistant' || typeof m.content !== 'string') return m;
     const ctx = [history[i - 1] && history[i - 1].content, history[i + 1] && history[i + 1].content].filter(Boolean).join(' ');
     return { ...m, content: correctKnownNames(m.content, ctx) };
@@ -431,6 +435,28 @@ function saveHistory(history) {
   } catch (e) { console.error('Gagal menyimpan histori Nadia:', e.message); }
 }
 const sharedHistory = loadHistory();
+let lastKnownLocation = null; // {lat, lon, at} — memori proses saja
+function validCoords(lat, lon) {
+  return typeof lat === 'number' && typeof lon === 'number' &&
+    Number.isFinite(lat) && Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
+}
+function rememberLocation(ws, lat, lon, clientTs) {
+  const now = Date.now();
+  // Titik kiriman ulang dari aplikasi membawa ts aslinya supaya umur
+  // titik tetap jujur (catatan basi >30 menit). Ts masa depan / tidak
+  // masuk akal diabaikan.
+  const at = (typeof clientTs === 'number' && Number.isFinite(clientTs) &&
+    clientTs <= now + 5 * 60 * 1000 && clientTs >= now - 7 * 24 * 60 * 60 * 1000)
+    ? Math.min(clientTs, now) : now;
+  lastKnownLocation = { lat, lon, at };
+  if (ws) { ws._loc = { lat, lon }; ws._locAt = at; }
+  return lastKnownLocation;
+}
+function currentLocation(ws) {
+  if (ws && ws._loc) return { lat: ws._loc.lat, lon: ws._loc.lon, at: ws._locAt || 0 };
+  return lastKnownLocation;
+}
 console.log(`Histori Nadia dimuat: ${sharedHistory.length} pesan tersimpan.`);
 
 const app = express();
@@ -1414,11 +1440,12 @@ async function mapsPlace(query, location, args, ctx) {
     const g = await geocodePlace(/indonesia/i.test(area) ? area : area + ', Indonesia');
     if (g) { center = { lat: g.lat, lon: g.lon }; centerDesc = `di sekitar ${g.name}`; distFrom = `titik tengah ${g.name}`; }
   }
-  if (!center && ctx && ctx.ws && ctx.ws._loc) {
-    center = { lat: ctx.ws._loc.lat, lon: ctx.ws._loc.lon };
+  const knownLoc = !center ? currentLocation(ctx && ctx.ws) : null;
+  if (!center && knownLoc) {
+    center = { lat: knownLoc.lat, lon: knownLoc.lon };
     centerDesc = 'dari lokasimu';
     distFrom = 'lokasimu';
-    const ageMs = ctx.ws._locAt ? Date.now() - ctx.ws._locAt : 0;
+    const ageMs = knownLoc.at ? Date.now() - knownLoc.at : 0;
     if (ageMs > 30 * 60 * 1000) centerDesc = 'dari lokasi terakhir yang dikirim HP-mu (sudah agak lama; ketuk tombol 📍 Lokasi untuk memperbarui)';
   }
   if (!center) {
@@ -3516,6 +3543,9 @@ async function googleIdTTS(text) {
 
 wss.on('connection', (ws) => {
   const history = sharedHistory; // histori bersama antar koneksi, dimuat dari disk saat startup; max 10 turn terakhir
+  // Titik terakhir tetap tersedia walau WS baru (reconnect / restart Live):
+  // pasang ke koneksi ini dengan umur aslinya.
+  if (lastKnownLocation) { ws._loc = { lat: lastKnownLocation.lat, lon: lastKnownLocation.lon }; ws._locAt = lastKnownLocation.at; }
   ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
 
   ws.on('message', async (raw) => {
@@ -3528,9 +3558,16 @@ wss.on('connection', (ws) => {
         // berubah, saat tombol Lokasi aktif). Disimpan per koneksi, dipakai
         // untuk turn suara: transkrip Whisper tidak membawa lokasi, jadi
         // tag lokasi ditempel di sini sebelum runTurn.
-        if (msg.type === 'location' && typeof msg.lat === 'number' && typeof msg.lon === 'number') {
-          ws._loc = { lat: msg.lat, lon: msg.lon };
-          ws._locAt = Date.now();
+        if (msg.type === 'location') {
+          if (!validCoords(msg.lat, msg.lon)) {
+            ws.send(JSON.stringify({ type: 'location_error', message: 'Titik lokasi tidak valid — ketuk 📍 lagi untuk mengirim ulang.' }));
+            return;
+          }
+          const savedLoc = rememberLocation(ws, msg.lat, msg.lon, msg.ts);
+          // Konfirmasi ke aplikasi (tanpa menggemakan koordinat) supaya
+          // aplikasi hanya bilang "diterima Nadia" setelah benar-benar
+          // diterima server.
+          ws.send(JSON.stringify({ type: 'location_ack', at: savedLoc.at }));
           return;
         }
         // Frame kamera terakhir (pratinjau/mode lihat; hanya memori koneksi,
@@ -3663,7 +3700,8 @@ wss.on('connection', (ws) => {
       if (handleCameraCommand(ws, text)) return;
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
       // supaya Nadia menjawab arah dari posisi pengguna saat ini.
-      const userText = ws._loc ? `${text} [lokasi saya: ${ws._loc.lat.toFixed(5)}, ${ws._loc.lon.toFixed(5)}]` : text;
+      const voiceLoc = currentLocation(ws);
+      const userText = voiceLoc ? `${text} [lokasi saya: ${voiceLoc.lat.toFixed(5)}, ${voiceLoc.lon.toFixed(5)}]` : text;
       await runTurn(ws, history, userText);
     } catch (e) {
       ws.send(JSON.stringify({ type: 'error', message: String(e.message || e) }));
