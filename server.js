@@ -2247,7 +2247,22 @@ async function executeDeviceTool(name, args, ctx) {
     return 'Sudah ada satu perintah perangkat yang dijalankan di giliran ini, jadi perintah tambahan ini tidak dijalankan. Akui perintah pertama saja.';
   }
   const send = (msg) => ws.send(JSON.stringify(msg));
-  const done = (result) => { ctx.deviceUsed = true; console.log(`[perintah] ${name}`); return result; };
+  const done = (result) => {
+    ctx.deviceUsed = true;
+    console.log(`[perintah] ${name}`);
+    // Anti dobel (Chandra 2026-12-16: "tutup kamera" dijawab tiga
+    // kali): model sering mengakui DULU ("Kameranya sudah saya...")
+    // baru memanggil alat; hasil alat yang menyuruh "akui singkat"
+    // membuatnya mengakui lagi sesudahnya. Bila pengakuan sudah
+    // terucap di giliran ini, hasil alat melarang bicara lagi.
+    // look_and_answer/play_music dikecualikan: jawabannya memang
+    // baru datang sesudah alat.
+    const ACK_ONLY_TOOLS = ['open_camera','close_camera','start_live_view','stop_live_view','take_photo','record_video','stop_record_video','record_audio','stop_record_audio','control_music','set_volume'];
+    if (ctx.ackAlreadySpoken && ACK_ONLY_TOOLS.includes(name)) {
+      return result + ' Kamu SUDAH mengakui perintah ini sebelum memanggil alat, jadi JANGAN mengakui lagi dan jangan bicara apa pun lagi untuk perintah ini — jawab persis "[DIAM]".';
+    }
+    return result;
+  };
   switch (name) {
     case 'open_camera':
       setCameraOpen(ws, true);
@@ -3901,6 +3916,30 @@ function liveGateDrop(ws, L, userText, modelText) {
   return true; // musik jalan + bukan ditujukan ke Nadia = lirik/gema
 }
 
+// Anti balasan dobel: dua giliran model berurutan dengan isi mirip
+// (pengakuan sebelum alat + pengakuan sesudah hasil alat, atau
+// gema suara sendiri yang dijawab lagi) hanya ditampilkan sekali.
+// Mirip = kata-kata tumpang tindih >=60% dari yang lebih pendek,
+// dalam 20 detik, dan giliran kedua bukan pertanyaan/perintah baru
+// yang jelas dari Chandra (userText kosong, gema, atau perintah
+// perangkat yang sama).
+function isNearDuplicateReply(L, userText, modelText) {
+  if (!L || !modelText || !L.lastReplyText || !L.lastReplyAt) return false;
+  if (Date.now() - L.lastReplyAt > 20000) return false;
+  const a = speechWords(L.lastReplyText), b = speechWords(modelText);
+  if (a.length < 3 || b.length < 3) return false;
+  const set = new Set(a);
+  const matched = b.filter((x) => set.has(x)).length;
+  if (matched / Math.min(a.length, b.length) < 0.6) return false;
+  // Balasan sebelumnya terpotong (tanpa tanda akhir) dan yang ini
+  // jauh lebih panjang = penyelesaian kalimat, bukan dobel.
+  if (b.length > a.length + 2 && !/[.!?…]$/.test(String(L.lastReplyText).trim())) return false;
+  const u = String(userText || '').trim();
+  if (!u) return true;
+  if (isEchoOfNadia(L, u)) return true;
+  if (CAMERA_CLOSE_RE.test(u) || CAMERA_OPEN_RE.test(u)) return true;
+  return false;
+}
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
@@ -4010,8 +4049,12 @@ function liveFinalizeTurn(ws) {
     // Keluarga kamera: jalankan diam-diam (pengakuan lisan Nadia yang
     // terdengar), sesi tetap hidup, giliran lanjut difinalisasi normal.
     // Rekam video tetap menutup sesi seperti sebelumnya.
-    const lv = handleLiveViewCommand(ws, userText, { live: true });
-    const cam = lv ? false : handleCameraCommand(ws, userText, { live: true });
+    // Alat model sudah menjalankan perintah perangkat giliran ini:
+    // regex kamera TIDAK dijalankan lagi (dulu kamera satu-satunya
+    // yang tidak dijaga deviceAlreadyUsed, jadi "tutup kamera"
+    // dieksekusi dua kali — alat + regex).
+    const lv = deviceAlreadyUsed ? false : handleLiveViewCommand(ws, userText, { live: true });
+    const cam = (lv || deviceAlreadyUsed) ? false : handleCameraCommand(ws, userText, { live: true });
     if (cam === 'record_video' || cam === 'stop_record') {
       console.log('[live] Perintah rekam video di Live, sesi ditutup:', userText.slice(0, 40));
       stopLiveSession(ws, 'command');
@@ -4044,13 +4087,23 @@ function liveFinalizeTurn(ws) {
     }
   }
   if (!diamTurn) L.reaskedDiamTurn = false;
+  if (!diamTurn && modelText && isNearDuplicateReply(L, userText, modelText)) {
+    console.log('[live] Balasan dobel dibuang:', modelText.slice(0, 60));
+    L.deviceContext = null;
+    ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+    return;
+  }
   if (!diamTurn && (userText || modelText)) {
     if (userText) sharedHistory.push({ role: 'user', content: userText });
     if (modelText) sharedHistory.push({ role: 'assistant', content: modelText });
     if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
     saveHistory(sharedHistory);
     if (userText) ws.send(JSON.stringify({ type: 'transcript', text: userText }));
-    if (modelText) ws.send(JSON.stringify({ type: 'reply', text: modelText }));
+    if (modelText) {
+      ws.send(JSON.stringify({ type: 'reply', text: modelText }));
+      L.lastReplyText = modelText;
+      L.lastReplyAt = Date.now();
+    }
   }
   // Giliran selesai dengan sesi tetap hidup (termasuk perintah kamera):
   // konteks alat direset supaya penjaga satu-perintah-per-giliran mulai
@@ -4204,6 +4257,10 @@ function handleLiveMessage(ws, msg) {
     }
     const toolCtx = L.deviceContext;
     if (!toolCtx.userText) toolCtx.userText = (L.userText || '').trim();
+    // Model sudah bicara di giliran ini sebelum memanggil alat =
+    // pengakuan sudah terucap; hasil alat tidak boleh memicu
+    // pengakuan kedua (balasan dobel/tiga kali).
+    if ((L.modelText || '').trim()) toolCtx.ackAlreadySpoken = true;
     (async () => {
       // Gerbang lirik untuk alat: HANYA selagi musik jalan, alat
       // hanya jalan bila ucapan jelas ditujukan ke Nadia. Transkrip
