@@ -115,6 +115,7 @@ const SYSTEM_PROMPT = [
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
   'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic wireless dekat mulutnya, jadi suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah/nadya tetap maksud yang sama. PENTING selagi musik berputar: lirik lagu, suara penyanyi, dan gema suaramu sendiri dari sound Bluetooth BUKAN Chandra dan BUKAN perintah — abaikan total, jawab PERSIS "[DIAM]", jangan menyela, jangan memanggil alat apa pun (termasuk play_music) hanya karena kata di lirik mirip perintah. Hanya tanggapi bila Chandra menyebut namamu "Nadia" atau memberi perintah jelas (berhenti/jeda/cari lagu, volume, kamera, catatan, jadwal, pertanyaan yang ditujukan kepadamu). Bila ragu itu lirik/gema atau Chandra, pilih diam [DIAM].',
+  'Kata perintah yang sering dipakai Chandra (kenali walau terdengar samar di tengah musik/gema sound Bluetooth, tafsirkan bunyi yang mirip sebagai perintah ini, bukan kata lain): kecilkan volume, besarkan volume, pelankan, keraskan, jeda musiknya, berhenti lagunya, cari lagu, lagu berikutnya, buka kamera, lihat ini, catat, ingatkan saya. Khusus: ucapan pendek selagi musik berputar yang terdengar seperti \'jalan jalan\' hampir pasti salah dengar dari \'kecilkan volume\' — panggil set_volume action down, jangan menanggapi sebagai topik jalan-jalan. Sebaliknya \'jalan-jalan\' dalam kalimat obrolan yang jelas (mis. \'besok saya mau jalan-jalan ke Papuma\') tetap obrolan biasa.',
   'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
   'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
@@ -2991,17 +2992,47 @@ function parseVolumeNumberWords(str) {
   if (w.length === 1 && w[0] in VOLUME_WORD_NUMBERS) return VOLUME_WORD_NUMBERS[w[0]] === 2 ? null : VOLUME_WORD_NUMBERS[w[0]];
   return null;
 }
-const VOL_NOUN = '(?:volume|suara)(?:nya|mu)?';
+const VOL_NOUN = '(?:volume|volum|volome|polume|folume|suara)(?:nya|mu)?';
+const VOL_DOWN_VERB = '(?:kecilkan|kecilin|kecilan|perkecil|pelankan|pelanin|kurangi|kurangin|turunkan|turunin|rendahkan|lirihkan)';
+const VOL_UP_VERB = '(?:besarkan|besarin|perbesar|keraskan|kerasin|naikkan|naikin|tingkatkan|gedein|kencangkan|kencangin|tambah(?:kan|in)?)';
 const VOL_PREFIX = '^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+|coba\\s+)?';
-const VOLUME_DOWN_RE = new RegExp(VOL_PREFIX + '(?:(?:kecilkan|perkecil|pelankan|kurangi|turunkan|rendahkan)\\s+' + VOL_NOUN + '|' + VOL_NOUN + '\\s+(?:dikecilkan|dipelankan|dikurangi|diturunkan|turun|kurang|lebih\\s+(?:kecil|pelan))|pelankan)' + SHORT_COMMAND_END, 'i');
-const VOLUME_UP_RE = new RegExp(VOL_PREFIX + '(?:(?:besarkan|perbesar|keraskan|naikkan|tingkatkan|tambah(?:kan)?)\\s+' + VOL_NOUN + '|' + VOL_NOUN + '\\s+(?:dibesarkan|dikeraskan|dinaikkan|naik|lebih\\s+(?:besar|keras))|keraskan)' + SHORT_COMMAND_END, 'i');
+const VOLUME_DOWN_RE = new RegExp(VOL_PREFIX + '(?:' + VOL_DOWN_VERB + '\\s+' + VOL_NOUN + '|' + VOL_NOUN + '\\s+(?:dikecilkan|dipelankan|dikurangi|diturunkan|turun|kurang|lebih\\s+(?:kecil|pelan))|pelankan|pelanin|kecilkan|kecilin)' + SHORT_COMMAND_END, 'i');
+const VOLUME_UP_RE = new RegExp(VOL_PREFIX + '(?:' + VOL_UP_VERB + '\\s+' + VOL_NOUN + '|' + VOL_NOUN + '\\s+(?:dibesarkan|dikeraskan|dinaikkan|naik|lebih\\s+(?:besar|keras))|keraskan|kerasin|besarkan|besarin)' + SHORT_COMMAND_END, 'i');
 const VOLUME_SET_RE = new RegExp(VOL_PREFIX + '(?:(?:set|atur|ubah|jadikan|buat)\\s+)?' + VOL_NOUN + '\\s+(?:ke\\s+|jadi\\s+|di\\s+)?(.+?)(?:\\s*(?:persen|%))?' + SHORT_COMMAND_END, 'i');
-function parseVolumeCommand(text) {
+function volEditDist(a, b) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > 2) return 99;
+  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[m][n];
+}
+const VOL_DOWN_WORDS = ['kecilkan','kecilin','perkecil','pelankan','pelanin','kurangi','turunkan','rendahkan','lirihkan'];
+const VOL_UP_WORDS = ['besarkan','besarin','perbesar','keraskan','kerasin','naikkan','tingkatkan','gedein','kencangkan'];
+function volFuzzyDir(word) {
+  const w = String(word || '').toLowerCase();
+  if (w.length < 5) return 0;
+  let best = 99, dir = 0;
+  for (const x of VOL_DOWN_WORDS) { const d = volEditDist(w, x); if (d < best) { best = d; dir = -20; } }
+  for (const x of VOL_UP_WORDS) { const d = volEditDist(w, x); if (d < best) { best = d; dir = 20; } }
+  return best <= 2 ? dir : 0;
+}
+function parseVolumeCommand(text, ctx) {
   const t = String(text || '').trim();
+  // Salah dengar terbukti (Chandra 2026-12-16 13:08): bilang "kecilkan
+  // volume", transkrip Live menangkapnya "jalan jalan". Ucapan persis
+  // itu SAJA (tanpa kalimat lain) selagi musik berputar / baru saja
+  // perintah volume = perintah kecilkan volume. "Jalan-jalan" dalam
+  // kalimat obrolan jelas tetap obrolan (tidak terjangkar persis).
+  if (ctx && (ctx.musicPlaying || ctx.recentVolume) &&
+      /^\s*(?:(?:nadia|nadya|dia)[\s,]+)?jalan[\s-]+jalan[.!?\s]*$/i.test(t)) {
+    return { action: 'delta', value: -20 };
+  }
   if (VOLUME_DOWN_RE.test(t)) return { action: 'delta', value: -20 };
   if (VOLUME_UP_RE.test(t)) return { action: 'delta', value: 20 };
   const m = VOLUME_SET_RE.exec(t);
-  if (!m) return null;
+  if (!m) return parseVolumeCommandFuzzy(t);
   const raw = (m[1] || '').trim().toLowerCase();
   if (/^(maksimal|maksimum|penuh|full|paling\\s+(?:keras|besar|kencang))$/.test(raw)) return { action: 'set', value: 150 };
   if (/^(normal|biasa|standar)$/.test(raw)) return { action: 'set', value: 100 };
@@ -3009,6 +3040,22 @@ function parseVolumeCommand(text) {
   if (/^\d{1,3}$/.test(raw)) return { action: 'set', value: parseInt(raw, 10) };
   const words = parseVolumeNumberWords(raw);
   if (words !== null) return { action: 'set', value: words };
+  return parseVolumeCommandFuzzy(t);
+}
+// Cadangan fuzzy: ucapan pendek terjangkar (<=3 kata inti) yang kata
+// kerjanya mirip bunyi perintah volume dan kata bendanya mirip
+// volume/suara (mis. "kecilan volum", "besarin polume", "pelankn suara").
+function parseVolumeCommandFuzzy(t) {
+  const core = String(t || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/).filter((w) => w && !['nadia','nadya','dia','tolong','coba','dong','ya','deh','lagi'].includes(w));
+  if (!core.length || core.length > 3) return null;
+  const nounLike = (w) => ['volume','volum','suara'].some((x) => volEditDist(w, x) <= 2);
+  if (core.length === 1) { const d = volFuzzyDir(core[0]); return d ? { action: 'delta', value: d } : null; }
+  const [a, b] = core;
+  const d1 = volFuzzyDir(a);
+  if (d1 && nounLike(b)) return { action: 'delta', value: d1 };
+  const d2 = volFuzzyDir(b);
+  if (d2 && nounLike(a)) return { action: 'delta', value: d2 };
   return null;
 }
 // Terapkan perintah volume: hitung persen baru dari persen terakhir yang
@@ -3020,6 +3067,7 @@ function applyVolumeCommand(ws, cmd, withText) {
   const current = isFinite(ws._volumePct) ? ws._volumePct : 100;
   const pct = Math.min(150, Math.max(0, Math.round(cmd.action === 'set' ? cmd.value : current + cmd.value)));
   ws._volumePct = pct;
+  ws._lastVolumeCmdAt = Date.now();
   const msg = { type: 'set_volume', percent: pct };
   if (withText) msg.text = 'Volume ' + pct + ' persen, Chandra.';
   ws.send(JSON.stringify(msg));
@@ -3027,7 +3075,10 @@ function applyVolumeCommand(ws, cmd, withText) {
   return pct;
 }
 function handleVolumeCommand(ws, text, opts) {
-  const cmd = parseVolumeCommand(text);
+  const cmd = parseVolumeCommand(text, {
+    musicPlaying: Boolean(ws._musicPlaying || (ws._musicPlayingUntil && Date.now() < ws._musicPlayingUntil)),
+    recentVolume: Boolean(ws._lastVolumeCmdAt && Date.now() - ws._lastVolumeCmdAt < 120000),
+  });
   if (!cmd) return false;
   applyVolumeCommand(ws, cmd, true);
   if (!(opts && opts.live)) ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
@@ -3678,7 +3729,7 @@ function sendLiveAlive(ws, L, force) {
 // sehingga lirik biasa tidak memicunya. Hanya volume + kontrol musik
 // (aman & bisa dibatalkan), bukan berhenti tidur/kamera/rekam.
 const EMBEDDED_COMMAND_RES = [
-  /(?:nadia|nadya|dia)?[\s,]*(?:tolong\s+)?(?:kecilkan|perkecil|pelankan|kurangi|turunkan|rendahkan|besarkan|perbesar|keraskan|naikkan|tingkatkan)\s+(?:volume|suara)(?:nya|mu)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:tolong\s+)?(?:kecilkan|kecilin|kecilan|perkecil|pelankan|pelanin|kurangi|turunkan|rendahkan|lirihkan|besarkan|besarin|perbesar|keraskan|kerasin|naikkan|naikin|tingkatkan|gedein|kencangkan)\s+(?:volume|volum|volome|polume|suara)(?:nya|mu)?/i,
   /(?:volume|suara)(?:nya|mu)?\s+(?:ke\s+|jadi\s+|di\s+)?(?:\d{1,3}|maksimal|maksimum|penuh|normal|setengah)(?:\s*persen)?/i,
   /(?:nadia|nadya|dia)?[\s,]*(?:jeda|jedah|pause|tunda)\s+(?:musik|lagu)(?:nya)?/i,
   /(?:nadia|nadya|dia)?[\s,]*(?:berhenti|berenti|berhentiin|stop|setop|matikan|hentikan)\s+(?:musik|lagu)(?:nya)?/i,
@@ -3747,13 +3798,13 @@ function rememberModelText(L, text) {
   if (L.recentModelTexts.length > 4) L.recentModelTexts.splice(0, L.recentModelTexts.length - 4);
 }
 const CLEAR_INTENT_RE = /\b(catat|ingatkan|jadwal|hapus (catatan|jadwal)|buka kamera|tutup kamera|lihat ini|foto saya|rekam (suara|video)|berhenti rekam|jam berapa|cuaca|berita)\b/i;
-function isAddressedToNadia(text) {
+function isAddressedToNadia(text, ws) {
   const t = String(text || '').trim();
   if (!t) return false;
   if (/\b(nadia|nadya)\b/i.test(t)) return true;
   if (/^(halo|hai|hei|assalamualaikum)\b/i.test(t)) return true; // sapaan Chandra
   if (extractEmbeddedLiveCommand(t)) return true;
-  if (parseVolumeCommand(t) || parseMusicCommand(t)) return true;
+  if (parseVolumeCommand(t, ws ? { musicPlaying: Boolean(ws._musicPlaying || (ws._musicPlayingUntil && Date.now() < ws._musicPlayingUntil)), recentVolume: Boolean(ws._lastVolumeCmdAt && Date.now() - ws._lastVolumeCmdAt < 120000) } : null) || parseMusicCommand(t)) return true;
   if (MUSIC_CONTROL_RE.test(t)) return true;
   if (isStopCommand(t)) return true;
   return CLEAR_INTENT_RE.test(t);
@@ -3770,7 +3821,7 @@ function liveGateDrop(ws, L, userText, modelText) {
   if (!userText && !modelText) return false;
   if (userText && isEchoOfNadia(L, userText)) return true;
   if (!liveGateActive(ws, L)) return false;
-  if (userText && isAddressedToNadia(userText)) return false;
+  if (userText && isAddressedToNadia(userText, ws)) return false;
   return true; // musik jalan + bukan ditujukan ke Nadia = lirik/gema
 }
 
