@@ -3155,8 +3155,9 @@ const CAMERA_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?
 // false. opts.live = perintah diucapkan di Mode Live: keluarga kamera
 // (buka/tutup kamera, foto) dijalankan TANPA teks pengakuan dan tanpa
 // state IDLE — pengakuan lisan Nadia di sesi Live yang terdengar, dan
-// sesi tetap hidup. Rekam video tetap berteks seperti sebelumnya karena
-// sesinya memang ditutup setelahnya.
+// sesi tetap hidup. Rekam video juga tanpa teks di Live (teks itu
+// dibacakan aplikasi dengan suara browser — suara berubah); sesinya
+// ditutup setelah pengakuan Kore, lalu aplikasi menyalakan lagi.
 function handleCameraCommand(ws, text, opts) {
   const t = String(text || '').trim();
   const inLive = Boolean(opts && opts.live);
@@ -3189,12 +3190,12 @@ function handleCameraCommand(ws, text, opts) {
   }
   if (CAMERA_RECORD_RE.test(t)) {
     setCameraOpen(ws, true);
-    say({ type: 'record_video', text: 'Siap, merekam video ya.' }, false);
+    say({ type: 'record_video', text: 'Siap, merekam video ya.' }, true);
     console.log('[kamera] Rekam video');
     return 'record_video';
   }
   if (CAMERA_STOP_RE.test(t)) {
-    say({ type: 'stop_record', text: 'Video berhenti, ini hasilnya.' }, false);
+    say({ type: 'stop_record', text: 'Video berhenti, ini hasilnya.' }, true);
     console.log('[kamera] Berhenti rekam');
     return 'stop_record';
   }
@@ -3216,17 +3217,24 @@ function handleCameraCommand(ws, text, opts) {
 // — tetap jadi obrolan biasa.
 const AUDIO_RECORD_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:mulai\\s+)?rekam\\s+suara(?:ku)?' + SHORT_COMMAND_END, 'i');
 const AUDIO_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+rekam\\s+suara' + SHORT_COMMAND_END, 'i');
-function handleAudioCommand(ws, text) {
+function handleAudioCommand(ws, text, opts) {
   const t = String(text || '').trim();
-  if (AUDIO_RECORD_RE.test(t)) {
-    ws.send(JSON.stringify({ type: 'record_audio', text: 'Siap, merekam suara ya.' }));
+  const inLive = Boolean(opts && opts.live);
+  // Di Mode Live: tanpa teks pengakuan — aplikasi membacakan teks itu
+  // dengan suara browser lokal (suara berubah dari Kore Live);
+  // pengakuan lisan model Live yang terdengar.
+  const say = (msg) => {
+    if (inLive) { ws.send(JSON.stringify({ type: msg.type })); return; }
+    ws.send(JSON.stringify(msg));
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  };
+  if (AUDIO_RECORD_RE.test(t)) {
+    say({ type: 'record_audio', text: 'Siap, merekam suara ya.' });
     console.log('[rekam] Rekam suara');
     return true;
   }
   if (AUDIO_STOP_RE.test(t)) {
-    ws.send(JSON.stringify({ type: 'stop_record_audio', text: 'Rekaman suara berhenti, ini hasilnya.' }));
-    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    say({ type: 'stop_record_audio', text: 'Rekaman suara berhenti, ini hasilnya.' });
     console.log('[rekam] Berhenti rekam suara');
     return true;
   }
@@ -3650,9 +3658,9 @@ function liveReconnectDelay(attempt) {
 // Jadwalkan sambung ulang sesi Live dengan backoff. TIDAK PERNAH
 // menyerah ke mode biasa selama koneksi aplikasi hidup dan pengguna
 // tidak mematikan Live: aplikasi diberi tahu live_recovering (saklar
-// tetap nyala, status Bahasa Indonesia), giliran jalur lama boleh
-// menjawab sementara, dan begitu sesi berhasil percakapan kembali
-// Live sendiri. Penghitung percobaan direset setelah sesi stabil
+// tetap nyala, status Bahasa Indonesia), teks diantre untuk sesi Live
+// (jalur lama TIDAK menjawab sementara — suaranya berubah), dan begitu
+// sesi berhasil percakapan kembali Live sendiri. Penghitung percobaan direset setelah sesi stabil
 // >=30 detik (timer di liveSetupReady).
 function scheduleLiveReconnect(ws, L, why) {
   if (!ws || !L || L.closedByUser || ws.readyState !== 1) return false;
@@ -4041,7 +4049,7 @@ function liveFinalizeTurn(ws) {
       ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
       return;
     }
-    if (!deviceAlreadyUsed && handleAudioCommand(ws, userText)) {
+    if (!deviceAlreadyUsed && handleAudioCommand(ws, userText, { live: true })) {
       console.log('[live] Perintah lokal di Live, sesi ditutup:', userText.slice(0, 40));
       stopLiveSession(ws, 'command');
       return;
@@ -4390,6 +4398,41 @@ const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah 
 // Di sinilah live_ready dikirim ke aplikasi (aplikasi baru mulai
 // mengirim audio mic setelah live_ready) dan frame kamera dilanjutkan
 // — tidak pernah sebelumnya.
+// Antre teks untuk sesi Live: selagi sesi menyambung ulang/diganti,
+// teks ketik Chandra TIDAK dibuang dan TIDAK dijawab jalur lama
+// (suara cadangan) — diantre (maks 5) dan dijawab Kore begitu sesi
+// siap. Ini inti Mode Live permanen.
+function queueLiveText(ws, text) {
+  const t = String(text || '').trim();
+  if (!t) return;
+  const L = ws._live;
+  if (L && L.active && L.session && L.setupDone && !L.closedByUser) {
+    L.userText = t;
+    L.systemTurnUntil = Date.now() + 20000;
+    try {
+      const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: t }] }] });
+      if (r && r.catch) r.catch(() => {});
+    } catch (_) {}
+    return;
+  }
+  ws._pendingLiveTexts = ws._pendingLiveTexts || [];
+  ws._pendingLiveTexts.push(t);
+  if (ws._pendingLiveTexts.length > 5) ws._pendingLiveTexts.splice(0, ws._pendingLiveTexts.length - 5);
+  console.log('[live] Teks diantre menunggu sesi Live siap:', t.slice(0, 40));
+}
+function flushPendingLiveTexts(ws, L) {
+  const q = ws._pendingLiveTexts || [];
+  if (!q.length || !L.session) return;
+  ws._pendingLiveTexts = [];
+  const text = q.join('. ');
+  L.userText = text;
+  L.systemTurnUntil = Date.now() + 20000;
+  console.log('[live] Antrean teks dijawab sesi Live:', text.slice(0, 60));
+  try {
+    const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }] });
+    if (r && r.catch) r.catch(() => {});
+  } catch (_) {}
+}
 function liveSetupReady(ws, L) {
   if (!ws._live || ws._live !== L || L.active || L.closedByUser) return;
   L.active = true;
@@ -4406,7 +4449,7 @@ function liveSetupReady(ws, L) {
   // baru sampai cadence frame berikutnya, dan setelah rollover ia
   // bisa mengira kameranya mati. Setup sudah selesai di titik ini,
   // jadi frame aman diteruskan.
-  if (ws._cameraOpen) {
+  if (ws._cameraOpen || ws._frameFresh) {
     console.log('[live] Kamera masih terbuka — frame dilanjutkan ke sesi Live');
     const f = recentFrame(ws);
     if (f) forwardFrameToLive(ws, f, true);
@@ -4432,6 +4475,7 @@ function liveSetupReady(ws, L) {
     }
     if (fresh.length) console.log(`[live] ${fresh.length} chunk audio buffer diputar ke sesi baru`);
   }
+  flushPendingLiveTexts(ws, L);
   startLiveRolloverTimer(ws, L);
 }
 // Pemeriksa rollover proaktif per sesi: tiap 10 detik, bila sesi aktif,
@@ -4615,6 +4659,7 @@ function startLiveSession(ws, claim) {
 // pemulihan backoff tanpa menyerah.
 function stopLiveSession(ws, reason) {
   const L = ws._live;
+  if (reason === 'user' || reason === 'sleep') { ws._liveWanted = false; ws._pendingLiveTexts = []; }
   if (!L) return;
   liveSavePartialTurn(ws); // giliran parsial jangan hilang saat sesi ditutup
   L.closedByUser = true;
@@ -5064,8 +5109,8 @@ wss.on('connection', (ws, req) => {
         // live_stop: tutup sesi. live_audio: PCM 16 kHz dari mic HP
         // (base64) diteruskan ke sesi Live. live_text: pesan ketik yang
         // dijawab lewat suara Live (bukan jalur turn-based).
-        if (msg.type === 'live_start') { startLiveSession(ws, msg.claim === true); return; }
-        if (msg.type === 'live_stop') { stopLiveSession(ws, 'user'); return; }
+        if (msg.type === 'live_start') { ws._liveWanted = true; startLiveSession(ws, msg.claim === true); return; }
+        if (msg.type === 'live_stop') { ws._liveWanted = false; ws._pendingLiveTexts = []; stopLiveSession(ws, 'user'); return; }
         // live_restart: watchdog aplikasi mendeteksi sesi diam — restart
         // sesi di tempat (tanpa live_closed), aplikasi tetap di Mode Live.
         if (msg.type === 'live_restart') {
@@ -5129,16 +5174,9 @@ wss.on('connection', (ws, req) => {
           return;
         }
         if (msg.type === 'live_text' && typeof msg.text === 'string' && msg.text.trim()) {
-          const L = ws._live;
-          if (L && L.active && L.session) {
-            const text = msg.text.trim();
-            L.userText = text; // masuk histori saat turnComplete
-            L.systemTurnUntil = Date.now() + 20000; // ketikan Chandra = jelas ditujukan
-            try {
-              const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }] });
-              if (r && r.catch) r.catch(() => {});
-            } catch (_) {}
-          }
+          // Selagi sesi menyambung ulang teks diantre, bukan dibuang
+          // diam-diam (dulu hilang -> Nadia terasa keputus/tidak jawab).
+          queueLiveText(ws, msg.text);
           return;
         }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
@@ -5150,6 +5188,20 @@ wss.on('connection', (ws, req) => {
             return;
           }
           if (handlePendingConfirmation(ws, text)) return;
+          // Mode Live permanen: selagi saklar Live nyala, teks tidak
+          // pernah dijawab jalur lama (TTS Kore/Edge — suara berubah).
+          // Perintah regex tetap jalan tanpa teks pengakuan lokal;
+          // obrolan diantre/dijawab sesi Live.
+          if (ws._liveWanted) {
+            if (handleVolumeCommand(ws, text, { live: true })) return;
+            if (handleMusicControlCommand(ws, text)) return;
+            if (handleMusicCommand(ws, text)) return;
+            if (handleAudioCommand(ws, text, { live: true })) return;
+            if (handleLiveViewCommand(ws, text, { live: true })) return;
+            if (handleCameraCommand(ws, text, { live: true })) return;
+            queueLiveText(ws, text);
+            return;
+          }
           if (handleVolumeCommand(ws, text)) return;
           if (handleMusicControlCommand(ws, text)) return;
           if (handleMusicCommand(ws, text)) return;
@@ -5169,6 +5221,13 @@ wss.on('connection', (ws, req) => {
           }
         }
       } catch (_) {}
+      return;
+    }
+    // Mode Live permanen: audio binary jalur lama (Whisper -> TTS
+    // cadangan) tidak pernah diproses selagi saklar Live nyala —
+    // suara Chandra masuk lewat live_audio ke sesi Kore.
+    if (ws._liveWanted) {
+      console.log('[live] Audio jalur lama diabaikan selagi Mode Live nyala');
       return;
     }
     if (!GROQ_API_KEY) {
