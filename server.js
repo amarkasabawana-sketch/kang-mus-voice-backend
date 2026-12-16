@@ -3821,6 +3821,26 @@ function liveGateActive(ws, L) {
   if (L && L.lastModelAudioAt && now - L.lastModelAudioAt < 6000) return true;
   return false;
 }
+function musicPlayingNow(ws) {
+  return Boolean(ws._musicPlaying || (ws._musicPlayingUntil && Date.now() < ws._musicPlayingUntil));
+}
+// Latensi (Chandra 2026-12-16 13:41 "responnya lambat"): jawaban
+// TIDAK lagi ditahan sampai akhir giliran hanya karena gerbang
+// aktif (jendela gema 6 detik setelah Nadia bicara menahan hampir
+// semua balasan obrolan biasa — Chandra bicara tanpa menyebut nama,
+// jadi tidak "ditujukan" menurut kata kunci). Token+audio mengalir
+// SEGERA; hanya ditahan/dibuang bila transkrip masuk SUDAH terbukti
+// gema suara Nadia sendiri, atau lirik (musik jalan + transkrip
+// sudah masuk + bukan ditujukan ke Nadia) sebelum model mulai
+// menjawab. Bila bukti baru muncul belakangan, balon transkrip +
+// histori tetap dibuang di liveFinalizeTurn (liveGateDrop).
+function liveGateProvenDrop(ws, L) {
+  const userText = (L.userText || '').trim();
+  if (!userText) return false; // belum ada bukti apa-apa: alirkan
+  if (isEchoOfNadia(L, userText)) return true;
+  if (musicPlayingNow(ws) && !isAddressedToNadia(userText, ws)) return true;
+  return false;
+}
 function liveGateDrop(ws, L, userText, modelText) {
   if (!userText && !modelText) return false;
   if (userText && isEchoOfNadia(L, userText)) return true; // gema suara sendiri
@@ -3882,6 +3902,7 @@ function liveFinalizeTurn(ws) {
     stopLiveSession(ws, 'command');
     return;
   }
+  let embeddedCmd = null;
   if (userText) {
     if (isStopCommand(userText)) {
       ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
@@ -3904,7 +3925,7 @@ function liveFinalizeTurn(ws) {
     // regex terjangkar gagal pada "[lirik] Nadia jeda musiknya", jadi
     // coba juga frasa perintah yang diekstrak dari tengah giliran —
     // termasuk saat model menjawab [DIAM] untuk giliran itu.
-    const embeddedCmd = deviceAlreadyUsed ? null : extractEmbeddedLiveCommand(userText);
+    embeddedCmd = deviceAlreadyUsed ? null : extractEmbeddedLiveCommand(userText);
     // Balon/histori cukup perintahnya saja, bukan lirik yang ikut tertranskrip.
     const shownCmdText = embeddedCmd || userText;
     // Volume: slider bergerak, sesi Live tetap hidup, pengakuan Kore
@@ -4070,10 +4091,9 @@ function liveHoldModelText(ws, L, t) {
   L.modelText += t;
   if (L.diamFlushed) { ws.send(JSON.stringify({ type: 'token', text: t })); return; }
   L.heldTokens = (L.heldTokens || '') + t;
-  // Gerbang lirik: selagi musik jalan dan ucapan masuk belum jelas
-  // ditujukan ke Nadia, token+audio ditahan (dibuang di finalize
-  // bila ternyata lirik/gema).
-  if (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)) return;
+  // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
+  // sudah terbukti lirik/gema; selain itu mengalir segera.
+  if (liveGateProvenDrop(ws, L)) return;
   if (!couldBeDiamMarker(L.heldTokens)) liveFlushHeld(ws, L);
 }
 function handleLiveMessage(ws, msg) {
@@ -4127,13 +4147,15 @@ function handleLiveMessage(ws, msg) {
     const toolCtx = L.deviceContext;
     if (!toolCtx.userText) toolCtx.userText = (L.userText || '').trim();
     (async () => {
-      // Gerbang lirik untuk alat: selagi musik jalan, alat hanya
-      // jalan bila ucapan jelas ditujukan ke Nadia. Transkrip masuk
-      // bisa telat dari tool call, jadi tunggu sebentar lalu nilai.
-      if (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)) {
+      // Gerbang lirik untuk alat: HANYA selagi musik jalan, alat
+      // hanya jalan bila ucapan jelas ditujukan ke Nadia. Transkrip
+      // masuk bisa telat dari tool call, jadi tunggu sebentar lalu
+      // nilai. Di luar musik (termasuk jendela gema setelah Nadia
+      // bicara) alat jalan segera tanpa tunggu 700 ms.
+      if (musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) {
         await new Promise((r) => setTimeout(r, 700));
       }
-      if (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)) {
+      if (musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) {
         console.log('[gate] Alat dari lirik/gema ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
         try {
           const r = L.session && L.session.sendToolResponse({ functionResponses: msg.toolCall.functionCalls.map((fc) => ({
@@ -4209,7 +4231,7 @@ function handleLiveMessage(ws, msg) {
       if (part.inlineData && part.inlineData.data) {
         L.lastModelAudioAt = Date.now();
         if (!L.diamFlushed && (couldBeDiamMarker(L.modelText || '') ||
-            (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)))) {
+            liveGateProvenDrop(ws, L))) {
           (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
         } else {
           if (!L.diamFlushed) liveFlushHeld(ws, L);
