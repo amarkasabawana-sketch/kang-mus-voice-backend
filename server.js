@@ -114,6 +114,8 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
+  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik.',
+  'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
   'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
@@ -975,6 +977,16 @@ const NADIA_TOOLS = [{
     name: 'control_music',
     description: 'Kontrol musik yang sedang diputar di aplikasi Nadia: jeda (pause), lanjut (resume), berhenti (stop), atau lagu berikutnya (next). Panggil bila Chandra memintanya dengan kata-kata apa pun, misalnya "jeda musiknya", "lanjutkan lagunya", "berhenti musik", "ganti lagu berikutnya". Ini BUKAN perintah berhenti ngobrol/tidur.',
     parameters: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'stop', 'next'] } }, required: ['action'] },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'set_volume',
+    description: 'Atur volume suara Nadia + musik di aplikasi (slider 0-150%, tersimpan). Panggil HANYA bila Chandra jelas memintamu mengecilkan/membesarkan/mengatur volume atau suaramu sekarang, dengan kata-kata apa pun, misalnya "kecilkan volume", "besarkan suaramu", "pelankan dong", "keraskan suaranya", "volume turun", "volume naik", "volume 50 persen", "set volume ke 80", "volume maksimal", "volume normal", "volume nol". action down = turun 20%, up = naik 20%, set = ke percent persis (maksimal/penuh/paling keras = 150, normal/biasa = 100, nol = 0). Jangan panggil bila dia hanya membicarakan suara/volume, misalnya "suara kamu bagus" atau "volume hujan deras".',
+    parameters: { type: 'object', properties: {
+      action: { type: 'string', enum: ['down', 'up', 'set'] },
+      percent: { type: 'number', description: 'Persen tujuan 0-150, hanya untuk action set.' },
+    }, required: ['action'] },
   },
 }, {
   type: 'function',
@@ -1881,7 +1893,7 @@ async function mapsRoute(from, to) {
 const DEVICE_TOOL_NAMES = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
   'look_and_answer', 'take_photo', 'record_video', 'stop_record_video',
-  'record_audio', 'stop_record_audio', 'play_music', 'control_music',
+  'record_audio', 'stop_record_audio', 'play_music', 'control_music', 'set_volume',
 ]);
 function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name)); }
 // Keluarga kamera: di Mode Live perintah ini TIDAK menutup sesi — frame
@@ -1897,6 +1909,8 @@ const LIVE_KEEP_CAMERA_TOOLS = new Set([
   // Musik diputar di dalam aplikasi (pemutar YouTube): sesi Live tetap
   // hidup, aplikasi meredam/menjeda musik saat Nadia bicara.
   'play_music', 'control_music',
+  // Volume: slider aplikasi bergerak, sesi Live tetap hidup.
+  'set_volume',
 ]);
 // Daftar alat untuk satu giliran. Saat menjawab pertanyaan lihat yang
 // sudah diorkestrasi server, alat perangkat dimatikan supaya model tidak
@@ -2271,6 +2285,15 @@ async function executeDeviceTool(name, args, ctx) {
       send({ type: 'music_control', action });
       const label = { pause: 'dijeda', resume: 'dilanjutkan', stop: 'dihentikan', next: 'diganti lagu berikutnya' }[action];
       return done(`Musik di aplikasi sudah ${label}. Akui sangat singkat dan hangat.`);
+    }
+    case 'set_volume': {
+      const action = String(a.action || '').toLowerCase();
+      if (!['down', 'up', 'set'].includes(action)) return 'Volume tidak diubah karena aksinya tidak dikenal. Katakan terus terang.';
+      if (action === 'set' && !isFinite(Number(a.percent))) return 'Volume tidak diubah karena persennya tidak jelas. Katakan terus terang.';
+      const pct = applyVolumeCommand(ws, action === 'set'
+        ? { action: 'set', value: Number(a.percent) }
+        : { action: 'delta', value: action === 'up' ? 20 : -20 }, false);
+      return done(`Volume sekarang ${pct} persen dan slider di aplikasi sudah bergerak. Akui singkat persis dengan persennya, misalnya "Volume ${pct} persen, Chandra."`);
     }
     case 'look_and_answer': {
       const question = String(a.question || ctx.userText || 'Ini apa?').trim().slice(0, 500) || 'Ini apa?';
@@ -2901,6 +2924,72 @@ function handleMusicControlCommand(ws, text) {
 // rawan positif palsu saat membicarakan orang ketiga) dan bukan berhenti.
 const SHORT_NAME_PREFIX = '(?:(?:nadia|nadya|dia)(?:\\s*,\\s*|\\s+))?';
 const SHORT_COMMAND_END = '(?:\\s+(?:dong|ya|deh))?[.!?\\s]*$';
+
+// Perintah volume suara (permintaan Chandra 2026-12-16: "Bisa saya
+// perintahkan ta kecilkan dan besarkan volume atau suara"): jalur regex
+// terjangkar penuh untuk frasa persis + alat set_volume untuk kata-kata
+// bebas. Slider aplikasi 0-150% bergerak + tersimpan; server melacak
+// persen terakhir per koneksi (aplikasi melapor lewat volume_state saat
+// tersambung dan tiap slider digeser manual) supaya konfirmasi persennya
+// persis. Obrolan biasa yang menyebut suara/volume ("suara kamu bagus",
+// "volume hujan deras") BUKAN perintah. "bisukan" tetap tombol bisu
+// aplikasi, tidak diubah; "volume nol" = set 0.
+const VOLUME_WORD_NUMBERS = { nol: 0, sepuluh: 10, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9 };
+function parseVolumeNumberWords(str) {
+  const w = String(str || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!w.length) return null;
+  if (w.join(' ') === 'seratus lima puluh') return 150;
+  if (w[0] === 'seratus') {
+    if (w.length === 1) return 100;
+    const rest = parseVolumeNumberWords(w.slice(1).join(' '));
+    return rest === null ? null : 100 + rest;
+  }
+  if (w.length === 2 && w[1] === 'puluh' && VOLUME_WORD_NUMBERS[w[0]] >= 2) return VOLUME_WORD_NUMBERS[w[0]] * 10;
+  if (w.length === 1 && w[0] in VOLUME_WORD_NUMBERS) return VOLUME_WORD_NUMBERS[w[0]] === 2 ? null : VOLUME_WORD_NUMBERS[w[0]];
+  return null;
+}
+const VOL_NOUN = '(?:volume|suara)(?:nya|mu)?';
+const VOL_PREFIX = '^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+|coba\\s+)?';
+const VOLUME_DOWN_RE = new RegExp(VOL_PREFIX + '(?:(?:kecilkan|perkecil|pelankan|kurangi|turunkan|rendahkan)\\s+' + VOL_NOUN + '|' + VOL_NOUN + '\\s+(?:dikecilkan|dipelankan|dikurangi|diturunkan|turun|kurang|lebih\\s+(?:kecil|pelan))|pelankan)' + SHORT_COMMAND_END, 'i');
+const VOLUME_UP_RE = new RegExp(VOL_PREFIX + '(?:(?:besarkan|perbesar|keraskan|naikkan|tingkatkan|tambah(?:kan)?)\\s+' + VOL_NOUN + '|' + VOL_NOUN + '\\s+(?:dibesarkan|dikeraskan|dinaikkan|naik|lebih\\s+(?:besar|keras))|keraskan)' + SHORT_COMMAND_END, 'i');
+const VOLUME_SET_RE = new RegExp(VOL_PREFIX + '(?:(?:set|atur|ubah|jadikan|buat)\\s+)?' + VOL_NOUN + '\\s+(?:ke\\s+|jadi\\s+|di\\s+)?(.+?)(?:\\s*(?:persen|%))?' + SHORT_COMMAND_END, 'i');
+function parseVolumeCommand(text) {
+  const t = String(text || '').trim();
+  if (VOLUME_DOWN_RE.test(t)) return { action: 'delta', value: -20 };
+  if (VOLUME_UP_RE.test(t)) return { action: 'delta', value: 20 };
+  const m = VOLUME_SET_RE.exec(t);
+  if (!m) return null;
+  const raw = (m[1] || '').trim().toLowerCase();
+  if (/^(maksimal|maksimum|penuh|full|paling\\s+(?:keras|besar|kencang))$/.test(raw)) return { action: 'set', value: 150 };
+  if (/^(normal|biasa|standar)$/.test(raw)) return { action: 'set', value: 100 };
+  if (/^(setengah)$/.test(raw)) return { action: 'set', value: 50 };
+  if (/^\d{1,3}$/.test(raw)) return { action: 'set', value: parseInt(raw, 10) };
+  const words = parseVolumeNumberWords(raw);
+  if (words !== null) return { action: 'set', value: words };
+  return null;
+}
+// Terapkan perintah volume: hitung persen baru dari persen terakhir yang
+// diketahui server, kirim ke aplikasi (slider bergerak + tersimpan).
+// withText = sertakan teks konfirmasi (jalur regex: aplikasi menampilkan
+// balon + membacakan di jalur biasa; di Live balon saja, suara Kore yang
+// mengakui). Jalur alat tanpa teks: model mengakui dari hasil alat.
+function applyVolumeCommand(ws, cmd, withText) {
+  const current = isFinite(ws._volumePct) ? ws._volumePct : 100;
+  const pct = Math.min(150, Math.max(0, Math.round(cmd.action === 'set' ? cmd.value : current + cmd.value)));
+  ws._volumePct = pct;
+  const msg = { type: 'set_volume', percent: pct };
+  if (withText) msg.text = 'Volume ' + pct + ' persen, Chandra.';
+  ws.send(JSON.stringify(msg));
+  console.log('[volume] Volume ->', pct + '%');
+  return pct;
+}
+function handleVolumeCommand(ws, text, opts) {
+  const cmd = parseVolumeCommand(text);
+  if (!cmd) return false;
+  applyVolumeCommand(ws, cmd, true);
+  if (!(opts && opts.live)) ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  return true;
+}
 
 // Perintah kamera (di dalam aplikasi): kalau pesan pengguna adalah perintah
 // membuka kamera atau mengambil foto, server tidak memanggil LLM — langsung
@@ -3579,6 +3668,18 @@ function liveFinalizeTurn(ws) {
     // Musik langsung + kontrol musik: sesi Live TETAP hidup (pemutar di
     // aplikasi). Lewati bila alat model sudah menjalankannya giliran ini.
     const deviceAlreadyUsed = Boolean(L.deviceContext && L.deviceContext.deviceUsed);
+    // Volume: slider bergerak, sesi Live tetap hidup, pengakuan Kore
+    // sudah terdengar; balon persen dikirim aplikasi dari pesan set_volume.
+    if (!deviceAlreadyUsed && handleVolumeCommand(ws, userText, { live: true }) !== false) {
+      console.log('[live] Perintah volume di Live, sesi tetap hidup:', userText.slice(0, 40));
+      sharedHistory.push({ role: 'user', content: userText });
+      if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+      saveHistory(sharedHistory);
+      ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+      L.deviceContext = null;
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      return;
+    }
     if (!deviceAlreadyUsed && (handleMusicControlCommand(ws, userText) || handleMusicCommand(ws, userText))) {
       console.log('[live] Perintah musik di Live, sesi tetap hidup:', userText.slice(0, 40));
       if (userText) sharedHistory.push({ role: 'user', content: userText });
@@ -4384,6 +4485,13 @@ wss.on('connection', (ws, req) => {
         const msg = JSON.parse(raw.toString());
         ws._lastPongAt = Date.now();
         if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
+        // Aplikasi melapor persen volume slidernya (saat tersambung +
+        // tiap digeser manual) supaya perintah suara berikutnya dan
+        // konfirmasi persennya persis.
+        if (msg.type === 'volume_state' && isFinite(Number(msg.percent))) {
+          ws._volumePct = Math.min(150, Math.max(0, Math.round(Number(msg.percent))));
+          return;
+        }
         // Lokasi GPS realtime dari HP pengguna (dikirim aplikasi tiap posisi
         // berubah, saat tombol Lokasi aktif). Disimpan per koneksi, dipakai
         // untuk turn suara: transkrip Whisper tidak membawa lokasi, jadi
@@ -4542,6 +4650,7 @@ wss.on('connection', (ws, req) => {
             return;
           }
           if (handlePendingConfirmation(ws, text)) return;
+          if (handleVolumeCommand(ws, text)) return;
           if (handleMusicControlCommand(ws, text)) return;
           if (handleMusicCommand(ws, text)) return;
           if (handleAudioCommand(ws, text)) return;
@@ -4581,6 +4690,7 @@ wss.on('connection', (ws, req) => {
         return;
       }
       if (handlePendingConfirmation(ws, text)) return;
+      if (handleVolumeCommand(ws, text)) return;
       if (handleMusicControlCommand(ws, text)) return;
       if (handleMusicCommand(ws, text)) return;
       if (handleAudioCommand(ws, text)) return;
