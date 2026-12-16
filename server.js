@@ -235,6 +235,33 @@ function applyLearnedCorrections(text) {
 function correctKnownNames(text, contextText) {
   return applyLearnedCorrections(correctGusFawaitName(text, contextText));
 }
+// Kosakata nama untuk bias transkripsi (Live customVocabulary + prompt
+// Whisper): nama yang sering salah dengar/typo. Ini bias pengenalan,
+// BUKAN penulisan ulang tebakan — teks tetap seperti terdengar, hanya
+// nama dikenal yang ejaannya dibantu. Koreksi yang diajarkan Chandra
+// ikut masuk. Tanpa mengubah suara/mic/speaker.
+const TRANSCRIPT_VOCABULARY = [
+  'Nadia', 'Chandra', 'Chandra Wijaya', 'Wira Sutejo', 'Jember',
+  'Gus Fawait', 'Muhammad Fawait', 'Sobat Jejak Alam', 'Mie Ayam Chandra',
+  'Bruno', 'Honda Beat', 'Papuma', 'Watu Ulo', 'Pasar Tanjung',
+  'Alun-Alun Jember', 'RSUD Soebandi', 'Kuntilanak', 'Genderuwo',
+  'Pocong', 'Tuyul', 'Sundel Bolong', 'Trans TV', 'WhatsApp', 'YouTube',
+];
+function transcriptVocabulary() {
+  const learned = learnedPronunciations.map((e) => e.correct).filter(Boolean);
+  return [...new Set([...TRANSCRIPT_VOCABULARY, ...learned])].slice(0, 100);
+}
+// Transkrip ucapan Chandra: hanya nama DIKENAL yang dibetulkan ejaannya
+// (kamus + koreksi yang dia ajarkan); kata lain tidak ditebak/diubah.
+// Kalimat koreksi itu sendiri ("yang benar X, bukan Y") tidak diubah
+// supaya bentuk salahnya tetap terbaca apa adanya.
+function correctUserTranscript(rawText) {
+  const raw = String(rawText || '').trim();
+  if (!raw) return raw;
+  const learned = learnPronunciationCorrection(raw);
+  if (learned) return raw;
+  return correctKnownNames(raw);
+}
 function rupiahSpeech(amount) {
   const n = parseInt(amount, 10);
   if (!Number.isFinite(n)) return amount + ' rupiah';
@@ -756,6 +783,8 @@ async function groqTranscribe(audioBuffer, mime) {
   form.append('file', new Blob([audioBuffer], { type: mime || 'audio/webm' }), 'audio.webm');
   form.append('model', 'whisper-large-v3');
   form.append('language', 'id');
+  // Prompt konteks Whisper: bias ejaan nama dikenal, bukan tebakan isi.
+  form.append('prompt', 'Percakapan bahasa Indonesia santai dengan Nadia. Nama dan istilah: ' + transcriptVocabulary().join(', ') + '.');
   form.append('response_format', 'verbose_json');
   const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
@@ -3951,8 +3980,7 @@ function isNearDuplicateReply(L, userText, modelText) {
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
-  const userText = (L.userText || '').trim();
-  learnPronunciationCorrection(userText);
+  const userText = correctUserTranscript(L.userText || '');
   let modelText = correctKnownNames((L.modelText || '').trim(), userText);
   const diamTurn = isDiamMarker(modelText);
   if (diamTurn) modelText = '';
@@ -4156,8 +4184,7 @@ function liveHistoryContext() {
 function liveSavePartialTurn(ws) {
   const L = ws._live;
   if (!L) return;
-  const userText = (L.userText || '').trim();
-  learnPronunciationCorrection(userText);
+  const userText = correctUserTranscript(L.userText || '');
   const modelText = stripDiamMarkers(correctKnownNames((L.modelText || '').trim(), userText));
   L.userText = '';
   L.modelText = '';
@@ -4537,8 +4564,13 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
     speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_LIVE_VOICE } }, languageCode: 'id-ID' },
     tools: geminiTools(),
     realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600 } },
-    inputAudioTranscription: {},
-    outputAudioTranscription: {},
+    // Bahasa transkrip eksplisit id-ID (dulu kosong = deteksi otomatis,
+    // ucapan pendek/santai sering typo beda dari ucapan Chandra) +
+    // kosakata nama dikenal. Kalau Google menolak field ini sebelum
+    // setup, liveOnClose/catch mematikan hint-nya dan sesi jalan polos
+    // seperti sebelumnya — Live tidak boleh mati gara-gara hint.
+    inputAudioTranscription: L.transcriptionHintsOff ? {} : { languageCodes: ['id-ID'], customVocabulary: transcriptVocabulary() },
+    outputAudioTranscription: L.transcriptionHintsOff ? {} : { languageCodes: ['id-ID'] },
     contextWindowCompression: { slidingWindow: {} },
     sessionResumption: L.resumptionHandle ? { handle: L.resumptionHandle } : {},
   };
@@ -4567,6 +4599,10 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
     // Google hanya di sini, tidak pernah ke aplikasi.
     console.error('[live] Gagal membuka sesi Live:', (e && e.message) || e);
     if (L.closedByUser || ws.readyState !== 1) { ws._live = null; return; }
+    if (!L.transcriptionHintsOff && /transcription|languageCodes|customVocabulary|vocabulary|unknown name|invalid argument/i.test(String((e && e.message) || e))) {
+      console.log('[live] Hint transkrip ditolak — sesi berikutnya polos tanpa hint');
+      L.transcriptionHintsOff = true;
+    }
     if (usedResumptionHandle && !retriedWithoutHandle && !L.setupDone) {
       console.log('[live] Handle resumption ditolak — mencoba lagi dengan sesi segar tanpa handle');
       clearLiveResumptionHandle(L);
@@ -4751,6 +4787,10 @@ function liveOnClose(ws, e) {
   const closeCode = (e && e.code) || 'tanpa kode';
   const closeReason = (e && (e.reason || e.message)) || '';
   reconnectStats.lastLiveCloseCode = closeCode;
+  if (!L.setupDone && !L.transcriptionHintsOff && /transcription|languageCodes|customVocabulary|vocabulary|unknown name|invalid argument/i.test(closeReason)) {
+    console.log('[live] Hint transkrip ditolak (tutup sebelum setup) — sesi berikutnya polos tanpa hint');
+    L.transcriptionHintsOff = true;
+  }
   clearLiveRolloverTimer(L);
   console.error(`[live] Sesi tertutup (kode ${closeCode})${closeReason ? ': ' + closeReason : ''}`);
   const pendingUserText = (L.userText || '').trim();
@@ -5224,7 +5264,7 @@ wss.on('connection', (ws, req) => {
     }
     try {
       ws.send(JSON.stringify({ type: 'state', state: 'THINKING' }));
-      const text = await groqTranscribe(raw, 'audio/webm');
+      const text = correctUserTranscript(await groqTranscribe(raw, 'audio/webm'));
       if (!text) {
         ws.send(JSON.stringify({ type: 'error', message: 'Suara tidak terdengar jelas. Coba bicara lagi.' }));
         return;
