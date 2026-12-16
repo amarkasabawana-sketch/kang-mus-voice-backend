@@ -114,7 +114,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
-  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic wireless dekat mulutnya, jadi suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah/nadya tetap maksud yang sama.',
+  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic wireless dekat mulutnya, jadi suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah/nadya tetap maksud yang sama. PENTING selagi musik berputar: lirik lagu, suara penyanyi, dan gema suaramu sendiri dari sound Bluetooth BUKAN Chandra dan BUKAN perintah — abaikan total, jawab PERSIS "[DIAM]", jangan menyela, jangan memanggil alat apa pun (termasuk play_music) hanya karena kata di lirik mirip perintah. Hanya tanggapi bila Chandra menyebut namamu "Nadia" atau memberi perintah jelas (berhenti/jeda/cari lagu, volume, kamera, catatan, jadwal, pertanyaan yang ditujukan kepadamu). Bila ragu itu lirik/gema atau Chandra, pilih diam [DIAM].',
   'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
   'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
@@ -600,6 +600,7 @@ function deliverReminder(item, late) {
   try { for (const c of wss.clients) {
     const L = c._live;
     if (!spokeViaLive && L && L.active && L.session && L.setupDone && !L.closedByUser) {
+      L.systemTurnUntil = Date.now() + 20000;
       const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: '[Info sistem: pengingat jatuh tempo sekarang. Sampaikan ke Chandra dengan suara, singkat dan hangat: "' + text + '"]' }] }] });
       if (r && r.catch) r.catch(() => {}); spokeViaLive = true;
     }
@@ -2271,6 +2272,19 @@ async function executeDeviceTool(name, args, ctx) {
         send({ type: 'open_url', url, platform, silent: true, text: 'Membuka ' + platformName + ': ' + query + ' — tinggal ketuk putar ya.' });
         return done(`Pencarian ${platformName} untuk "${query}" sudah dibuka di aplikasi dengan tombol putar. Akui singkat dan hangat, sebutkan musiknya.`);
       }
+      // Anti dobel dari potongan lirik: query sama/mirip dalam 20 dtk
+      // selagi musik jalan tidak diputar ulang.
+      const qNorm = speechWords(query).join(' ');
+      const lastPlay = ws._lastPlayMusic;
+      if (ws._musicPlaying && lastPlay && Date.now() - lastPlay.at < 20000 && qNorm) {
+        const a = new Set(qNorm.split(' ')), b = new Set(lastPlay.q.split(' '));
+        const inter = [...a].filter((x) => b.has(x)).length;
+        if (inter / Math.max(1, Math.min(a.size, b.size)) >= 0.5) {
+          console.log('[gate] play_music dobel/mirip ditolak:', query.slice(0, 60));
+          return done('Lagu itu sudah diputar barusan. Akui sangat singkat saja, jangan putar ulang.');
+        }
+      }
+      ws._lastPlayMusic = { q: qNorm, at: Date.now() };
       // Langsung putar di aplikasi dari YouTube (permintaan Chandra).
       ctx.deviceUsed = true;
       const first = await sendDirectMusic(ws, query, true);
@@ -2910,6 +2924,14 @@ function handleMusicCommand(ws, text) {
     ws.send(JSON.stringify({ type: 'open_url', url: music.url, platform: music.platform, text: 'Membuka ' + music.platformName + ': ' + music.query + ' — tinggal ketuk putar ya.' }));
     console.log('[musik] Buka ' + music.platform + ': ' + music.query);
   } else {
+    const qNorm2 = speechWords(music.query).join(' ');
+    const lastPlay2 = ws._lastPlayMusic;
+    if (ws._musicPlaying && lastPlay2 && Date.now() - lastPlay2.at < 20000 && qNorm2 === lastPlay2.q) {
+      console.log('[gate] Perintah putar dobel ditolak:', music.query.slice(0, 60));
+      ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+      return true;
+    }
+    ws._lastPlayMusic = { q: qNorm2, at: Date.now() };
     // Langsung cari + putar di aplikasi; state IDLE dikirim sekarang,
     // pesan play_music menyusul begitu hasil pencarian YouTube tiba.
     sendDirectMusic(ws, music.query, false).catch(() => {});
@@ -3691,6 +3713,67 @@ function extractAddressedSpeech(text) {
   return 'Nadia, ' + rest;
 }
 
+
+// Gerbang lirik/gema (keluhan Chandra 2026-12-16 12:55: setelah mic
+// diperbaiki Nadia malah terlalu mudah mendengar — lirik lagu dan
+// gema suaranya sendiri dari sound Bluetooth dekat mic dianggap
+// perintah, dia menyela terus dan memutar lagu dari potongan lirik).
+// Selagi musik jalan (atau baru saja jalan / Nadia baru bicara),
+// jawaban + alat model DITAHAN sampai ucapan masuk jelas ditujukan
+// ke Nadia: menyebut nama "Nadia" atau perintah jelas. Lirik/gema
+// dibuang diam-diam di akhir giliran, tanpa balon/histori/alat.
+function speechWords(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+}
+function isEchoOfNadia(L, text) {
+  const w = speechWords(text);
+  if (w.length < 3 || !L || !Array.isArray(L.recentModelTexts)) return false;
+  const now = Date.now();
+  for (const r of L.recentModelTexts) {
+    if (now - r.at > 45000) continue;
+    const rw = speechWords(r.text);
+    if (rw.length < 3) continue;
+    const set = new Set(rw);
+    const matched = w.filter((x) => set.has(x)).length;
+    if (matched >= 3 && matched / Math.min(w.length, rw.length) >= 0.6) return true;
+  }
+  return false;
+}
+function rememberModelText(L, text) {
+  const t = String(text || '').trim();
+  if (!L || t.length < 8 || isDiamMarker(t)) return;
+  L.recentModelTexts = (L.recentModelTexts || []).filter((r) => Date.now() - r.at < 45000);
+  L.recentModelTexts.push({ text: t, at: Date.now() });
+  if (L.recentModelTexts.length > 4) L.recentModelTexts.splice(0, L.recentModelTexts.length - 4);
+}
+const CLEAR_INTENT_RE = /\b(catat|ingatkan|jadwal|hapus (catatan|jadwal)|buka kamera|tutup kamera|lihat ini|foto saya|rekam (suara|video)|berhenti rekam|jam berapa|cuaca|berita)\b/i;
+function isAddressedToNadia(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (/\b(nadia|nadya)\b/i.test(t)) return true;
+  if (/^(halo|hai|hei|assalamualaikum)\b/i.test(t)) return true; // sapaan Chandra
+  if (extractEmbeddedLiveCommand(t)) return true;
+  if (parseVolumeCommand(t) || parseMusicCommand(t)) return true;
+  if (MUSIC_CONTROL_RE.test(t)) return true;
+  if (isStopCommand(t)) return true;
+  return CLEAR_INTENT_RE.test(t);
+}
+function liveGateActive(ws, L) {
+  const now = Date.now();
+  if (L && L.systemTurnUntil && now < L.systemTurnUntil) return false;
+  // Hanya musik (termasuk ekor jeda-redam): obrolan biasa tanpa musik
+  // tidak boleh ikut tergerbang; gema di luar musik ditangkap
+  // isEchoOfNadia + gerbang gema di aplikasi.
+  return Boolean(ws._musicPlaying || (ws._musicPlayingUntil && now < ws._musicPlayingUntil));
+}
+function liveGateDrop(ws, L, userText, modelText) {
+  if (!userText && !modelText) return false;
+  if (userText && isEchoOfNadia(L, userText)) return true;
+  if (!liveGateActive(ws, L)) return false;
+  if (userText && isAddressedToNadia(userText)) return false;
+  return true; // musik jalan + bukan ditujukan ke Nadia = lirik/gema
+}
+
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
@@ -3702,6 +3785,8 @@ function liveFinalizeTurn(ws) {
   else modelText = stripLeadingDiamMarker(modelText);
   const heldAudio = L.heldAudio || [];
   const hadActivity = L.speaking || userText || modelText;
+  const gateDrop = !diamTurn && liveGateDrop(ws, L, userText, modelText);
+  if (gateDrop) console.log('[gate] Lirik/gema di tengah musik diabaikan:', (userText || modelText).slice(0, 60));
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
@@ -3710,6 +3795,7 @@ function liveFinalizeTurn(ws) {
   L.heldAudio = [];
   sendLiveAlive(ws, L, true); // giliran selesai (termasuk [DIAM]) = sesi hidup
   if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
+  else if (gateDrop) { /* audio tertahan lirik/gema dibuang, tidak diputar */ }
   else if (heldAudio.length) {
     for (const data of heldAudio) ws.send(JSON.stringify({ type: 'live_audio', base64: data }));
   }
@@ -3719,6 +3805,12 @@ function liveFinalizeTurn(ws) {
   // dijalankan lagi di sini, supaya perintah yang sama tidak dieksekusi
   // dua kali. Alat keluarga kamera tidak pernah sampai ke sini: sesinya
   // tetap hidup dan gilirannya difinalisasi normal di bawah.
+  if (!diamTurn && modelText && !gateDrop) rememberModelText(L, modelText);
+  if (gateDrop) {
+    L.deviceContext = null;
+    ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+    return;
+  }
   if (L.pendingDeviceClose) {
     L.pendingDeviceClose = false;
     L.deviceContext = null;
@@ -3921,6 +4013,10 @@ function liveHoldModelText(ws, L, t) {
   L.modelText += t;
   if (L.diamFlushed) { ws.send(JSON.stringify({ type: 'token', text: t })); return; }
   L.heldTokens = (L.heldTokens || '') + t;
+  // Gerbang lirik: selagi musik jalan dan ucapan masuk belum jelas
+  // ditujukan ke Nadia, token+audio ditahan (dibuang di finalize
+  // bila ternyata lirik/gema).
+  if (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)) return;
   if (!couldBeDiamMarker(L.heldTokens)) liveFlushHeld(ws, L);
 }
 function handleLiveMessage(ws, msg) {
@@ -3974,6 +4070,23 @@ function handleLiveMessage(ws, msg) {
     const toolCtx = L.deviceContext;
     if (!toolCtx.userText) toolCtx.userText = (L.userText || '').trim();
     (async () => {
+      // Gerbang lirik untuk alat: selagi musik jalan, alat hanya
+      // jalan bila ucapan jelas ditujukan ke Nadia. Transkrip masuk
+      // bisa telat dari tool call, jadi tunggu sebentar lalu nilai.
+      if (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)) {
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      if (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)) {
+        console.log('[gate] Alat dari lirik/gema ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
+        try {
+          const r = L.session && L.session.sendToolResponse({ functionResponses: msg.toolCall.functionCalls.map((fc) => ({
+            id: fc.id, name: _normToolName(fc.name),
+            response: { result: 'Itu lirik lagu/gema, bukan perintah Chandra. Jangan jalankan alat apa pun; jawab PERSIS "[DIAM]".' },
+          })) });
+          if (r && r.catch) r.catch(() => {});
+        } catch (_) {}
+        return;
+      }
       const responses = [];
       let closingDeviceExecuted = false;
       for (const fc of msg.toolCall.functionCalls) {
@@ -4020,6 +4133,15 @@ function handleLiveMessage(ws, msg) {
     // tool yang masih jalan saat interupsi tiba harus dilepas, bukan
     // dikirim ke giliran baru.
     L.lastInterruptAt = Date.now();
+    // Interupsi dari lirik/gema suara sendiri: JANGAN flush playback
+    // Nadia (dia berhenti bicara terus itu keluhannya) — finalisasi
+    // diam-diam, antrean suara di aplikasi tetap jalan.
+    const echoInterrupt = liveGateActive(ws, L) && !isAddressedToNadia(L.userText);
+    if (echoInterrupt) {
+      console.log('[gate] Interupsi lirik/gema diabaikan — playback Nadia tidak di-flush');
+      liveFinalizeTurn(ws);
+      return;
+    }
     ws.send(JSON.stringify({ type: 'live_interrupt' }));
     console.log('[live] Diinterupsi — playback di-flush, giliran parsial disimpan');
     liveFinalizeTurn(ws);
@@ -4028,7 +4150,9 @@ function handleLiveMessage(ws, msg) {
   if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
     for (const part of sc.modelTurn.parts) {
       if (part.inlineData && part.inlineData.data) {
-        if (!L.diamFlushed && couldBeDiamMarker(L.modelText || '')) {
+        L.lastModelAudioAt = Date.now();
+        if (!L.diamFlushed && (couldBeDiamMarker(L.modelText || '') ||
+            (liveGateActive(ws, L) && !isAddressedToNadia(L.userText)))) {
           (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
         } else {
           if (!L.diamFlushed) liveFlushHeld(ws, L);
@@ -4046,6 +4170,8 @@ function handleLiveMessage(ws, msg) {
   }
   if (sc.inputTranscription && typeof sc.inputTranscription.text === 'string') {
     L.userText += sc.inputTranscription.text;
+    // Ucapan terbukti ditujukan ke Nadia: lepas jawaban yang ditahan.
+    if (!L.diamFlushed && isAddressedToNadia(L.userText) && !couldBeDiamMarker(L.heldTokens || '')) liveFlushHeld(ws, L);
   }
   if (sc.outputTranscription && typeof sc.outputTranscription.text === 'string') {
     liveHoldModelText(ws, L, sc.outputTranscription.text);
@@ -4635,6 +4761,10 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'music_state') {
           ws._musicPlaying = Boolean(msg.playing);
           ws._musicQueue = Boolean(msg.queue);
+          // Gerbang lirik tetap aktif sebentar setelah musik jeda
+          // (diredam saat Nadia bicara) supaya gema tidak lolos.
+          if (msg.playing) ws._musicPlayingUntil = Date.now() + 15000;
+          else if (ws._musicPlayingUntil) ws._musicPlayingUntil = Math.max(ws._musicPlayingUntil, Date.now() + 8000);
           return;
         }
         if (msg.type === 'volume_state' && isFinite(Number(msg.percent))) {
@@ -4809,6 +4939,7 @@ wss.on('connection', (ws, req) => {
           if (L && L.active && L.session) {
             const text = msg.text.trim();
             L.userText = text; // masuk histori saat turnComplete
+            L.systemTurnUntil = Date.now() + 20000; // ketikan Chandra = jelas ditujukan
             try {
               const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }] });
               if (r && r.catch) r.catch(() => {});
