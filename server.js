@@ -113,7 +113,8 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, nomor telepon, tempat terdekat, "cari X di Y", atau kategori tempat apa pun seperti "cari dokter", "klinik dekat sini", "apotek paling dekat", "SPBU terdekat"), WAJIB gunakan alat maps_place. Untuk kategori/terdekat, isi query dengan kategorinya saja (mis. "dokter", "apotek terdekat") dan location dengan kota/daerah hanya bila Chandra menyebutkannya; server otomatis memakai lokasi GPS terakhir dari HP Chandra bila ada, jadi jangan menolak atau mengaku tidak bisa hanya karena Chandra tidak menyebut kota. Laporkan pilihan terdekat beserta jaraknya, alamat, telepon, dan jam buka bila ada di hasil alat; sebutkan sumbernya data terbuka OpenStreetMap. Kalau hasil alat menyatakan lokasi GPS belum diterima, sampaikan persis anjurannya: minta Chandra mengetuk tombol 📍 Lokasi di aplikasi lalu bertanya lagi, atau menyebutkan kota/daerahnya — ini satu-satunya pengecualian aturan jangan bertanya balik. Kalau tidak ditemukan, katakan terus terang — jangan mengarang nama tempat, alamat, atau jam buka.',
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
-  'Musik diputar lewat YouTube atau Spotify yang dibuka dari aplikasi; kalau diminta berhenti atau mematikan musik, jawab bahwa musiknya dimatikan dari YouTube atau Spotify-nya, karena aplikasi tidak bisa menghentikan musik di aplikasi lain.',
+  'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
+  'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
 ].join(' ');
@@ -511,6 +512,146 @@ async function reverseGeocodeLabel(lat, lon) {
 }
 console.log(`Histori Nadia dimuat: ${sharedHistory.length} pesan tersimpan.`);
 
+// Penghitung sambung ulang (untuk monitor): total koneksi WS browser,
+// total putus WS, total sambung ulang sesi Live + kode tutup terakhir.
+// Tanpa isi percakapan/koordinat.
+
+// --- Jadwal/pengingat + catatan (persisten /data) ---
+const NOTES_SCHEDULE_FILE = process.env.NADIA_NOTES_SCHEDULE_FILE || path.join(path.dirname(HISTORY_FILE), 'notes-schedule.json');
+let notesSchedule = { notes: [], schedules: [] };
+try { const j = JSON.parse(fs.readFileSync(NOTES_SCHEDULE_FILE, 'utf8')); if (j && Array.isArray(j.notes) && Array.isArray(j.schedules)) notesSchedule = j; } catch (_) {}
+let pendingDestructive = null; // {kind, at} menunggu konfirmasi Chandra
+function saveNotesSchedule() { try { fs.mkdirSync(path.dirname(NOTES_SCHEDULE_FILE), { recursive: true }); fs.writeFileSync(NOTES_SCHEDULE_FILE, JSON.stringify(notesSchedule), 'utf8'); } catch (e) { console.error('[jadwal] Gagal simpan:', e.message); } }
+function nsId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function fmtWIB(ms) { try { return new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(ms)) + ' WIB'; } catch (_) { return new Date(ms).toISOString(); } }
+function parseScheduleTime(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  let t = String(v || '').trim(); if (!t) return null;
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/.test(t)) t = t.replace(' ', 'T') + '+07:00'; // tanpa zona = WIB
+  const ms = Date.parse(t); return Number.isFinite(ms) ? ms : null;
+}
+function publicNotesSchedule() {
+  return { notes: notesSchedule.notes.map((n) => ({ id: n.id, text: n.text, at: n.at })),
+    schedules: notesSchedule.schedules.slice().sort((a,b)=>a.at-b.at).map((x) => ({ id: x.id, title: x.title, at: x.at, when: fmtWIB(x.at), repeat: x.repeat || null, deliveredAt: x.deliveredAt || null })) };
+}
+function syncNotesSchedule(ws) { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ type: 'notes_schedule_sync', data: publicNotesSchedule() })); } catch (_) {} } }
+function broadcastNotesSchedule() { try { for (const c of wss.clients) syncNotesSchedule(c); } catch (_) {} }
+function findByQuery(list, q, key) {
+  const needle = String(q || '').toLowerCase().trim(); if (!needle) return null;
+  return list.find((x) => x.id === needle) || list.find((x) => String(x[key] || '').toLowerCase().includes(needle)) ||
+    list.find((x) => needle.split(/\s+/).filter((w)=>w.length>2).some((w)=>String(x[key]||'').toLowerCase().includes(w))) || null;
+}
+const CONFIRM_RE = /^(ya|iya|yakin|hapus|setel awal|oke|ok|lanjutkan?)\b/i;
+function destructiveGuard(kind, confirmed, ctx, label) {
+  if (!confirmed) { pendingDestructive = { kind, at: Date.now() };
+    return `BELUM dihapus. Tanyakan ke Chandra persis: "Yakin mau ${label}? Semua akan hilang dan tidak bisa kembali." Lalu berhenti dan tunggu jawabannya di giliran berikutnya; jangan hapus sekarang.`; }
+  const userText = String((ctx && ctx.userText) || '');
+  if (!pendingDestructive || pendingDestructive.kind !== kind || Date.now() - pendingDestructive.at > 5 * 60 * 1000 || !CONFIRM_RE.test(userText.trim())) {
+    pendingDestructive = { kind, at: Date.now() };
+    return `BELUM dihapus karena belum ada konfirmasi yakin dari Chandra. Tanyakan: "Yakin mau ${label}? Semua akan hilang dan tidak bisa kembali." Tunggu dia menjawab ya/yakin dulu.`;
+  }
+  pendingDestructive = null; return null;
+}
+function executeDestructive(kind) {
+  if (kind === 'delete_notes_all') { const n = notesSchedule.notes.length; notesSchedule.notes = []; saveNotesSchedule(); broadcastNotesSchedule(); return `Semua catatan sudah dihapus (${n} catatan). Katakan ke Chandra sudah bersih seperti awal.`; }
+  if (kind === 'delete_schedules_all') { const n = notesSchedule.schedules.length; notesSchedule.schedules = []; saveNotesSchedule(); broadcastNotesSchedule(); return `Semua jadwal dan pengingat sudah dihapus (${n} item). Katakan ke Chandra sudah bersih seperti awal.`; }
+  const n = notesSchedule.notes.length, m = notesSchedule.schedules.length;
+  notesSchedule = { notes: [], schedules: [] }; saveNotesSchedule(); broadcastNotesSchedule();
+  return `Catatan dan jadwal sudah disetel awal lagi: ${n} catatan dan ${m} jadwal/pengingat dihapus, sekarang kosong seperti baru. Katakan itu ke Chandra.`;
+}
+function handlePendingConfirmation(ws, text) {
+  if (!pendingDestructive || Date.now() - pendingDestructive.at > 5 * 60 * 1000) return false;
+  if (!CONFIRM_RE.test(String(text || '').trim())) return false;
+  const kind = pendingDestructive.kind; pendingDestructive = null;
+  const result = executeDestructive(kind);
+  const say = result.replace(/ Katakan.*$/, '');
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'reply', text: say })); ws.send(JSON.stringify({ type: 'state', state: 'IDLE' })); }
+  console.log('[jadwal] Konfirmasi diterima, aksi dijalankan:', kind);
+  return true;
+}
+function deliverReminder(item, late) {
+  const text = (late ? 'Pengingat terlewat, Chandra: ' : 'Pengingat, Chandra: ') + item.title + ' (' + fmtWIB(item.at) + ').';
+  let spokeViaLive = false;
+  try { for (const c of wss.clients) {
+    const L = c._live;
+    if (!spokeViaLive && L && L.active && L.session && L.setupDone && !L.closedByUser) {
+      const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: '[Info sistem: pengingat jatuh tempo sekarang. Sampaikan ke Chandra dengan suara, singkat dan hangat: "' + text + '"]' }] }] });
+      if (r && r.catch) r.catch(() => {}); spokeViaLive = true;
+    }
+    if (c.readyState === 1) c.send(JSON.stringify({ type: 'reminder_due', item: { id: item.id, title: item.title, at: item.at }, late: Boolean(late), text, speak: !spokeViaLive }));
+  } } catch (_) {}
+  console.log('[jadwal] Pengingat disampaikan' + (late ? ' (terlewat)' : ''));
+  return spokeViaLive;
+}
+function checkDueReminders(nowMs) {
+  const now = nowMs || Date.now(); let changed = false;
+  for (const item of notesSchedule.schedules) {
+    if (item.at <= now && !item.deliveredAt) {
+      const late = now - item.at > 2 * 60 * 1000;
+      let anyClient = false; try { anyClient = [...wss.clients].some((c) => c.readyState === 1); } catch (_) {}
+      if (!anyClient) continue; // aplikasi tertutup: sampaikan saat tersambung lagi, ditandai terlewat
+      deliverReminder(item, late);
+      if (item.repeat === 'daily' || item.repeat === 'weekly') {
+        const step = item.repeat === 'daily' ? 86400000 : 7 * 86400000;
+        while (item.at <= now) item.at += step;
+        item.deliveredAt = null;
+      } else item.deliveredAt = now;
+      changed = true;
+    }
+  }
+  if (changed) { saveNotesSchedule(); broadcastNotesSchedule(); }
+}
+const reminderTimer = setInterval(() => checkDueReminders(), parseInt(process.env.NADIA_REMINDER_CHECK_MS || '15000', 10) || 15000);
+if (reminderTimer.unref) reminderTimer.unref();
+async function runNotesScheduleTool(name, a, ctx) {
+  const ws = ctx && ctx.ws;
+  if (name === 'add_schedule') {
+    const title = String(a.title || '').trim().slice(0, 300); const at = parseScheduleTime(a.datetime || a.at);
+    if (!title || !at) return 'Jadwal belum ditambah karena judul atau waktunya belum jelas. Katakan terus terang dan sebutkan yang kurang.';
+    const repeat = (a.repeat === 'daily' || a.repeat === 'weekly') ? a.repeat : null;
+    const item = { id: nsId(), title, at, repeat, deliveredAt: null, createdAt: Date.now() };
+    notesSchedule.schedules.push(item); saveNotesSchedule(); broadcastNotesSchedule();
+    return `Jadwal/pengingat tersimpan: "${title}" pada ${fmtWIB(at)}${repeat ? ' (berulang ' + (repeat === 'daily' ? 'setiap hari' : 'setiap minggu') + ')' : ''}. Katakan ke Chandra sudah ditambah, sebutkan judul dan waktunya.`;
+  }
+  if (name === 'list_schedule') {
+    const upcoming = notesSchedule.schedules.filter((x) => !x.deliveredAt).sort((x,y)=>x.at-y.at);
+    if (!upcoming.length) return 'Tidak ada jadwal/pengingat yang akan datang. Katakan itu ke Chandra.';
+    return 'Jadwal/pengingat Chandra (dari alat, bacakan apa adanya):\n' + upcoming.slice(0, 20).map((x,i)=>`${i+1}. ${x.title} — ${fmtWIB(x.at)}${x.repeat ? ' (berulang ' + (x.repeat==='daily'?'setiap hari':'setiap minggu') + ')' : ''}`).join('\n');
+  }
+  if (name === 'delete_schedule') {
+    if (a.all === true) { const g = destructiveGuard('delete_schedules_all', a.confirmed === true, ctx, 'menghapus SEMUA jadwal dan pengingat'); return g || executeDestructive('delete_schedules_all'); }
+    const item = findByQuery(notesSchedule.schedules, a.query || a.id, 'title');
+    if (!item) return 'Jadwal itu tidak ditemukan, tidak ada yang dihapus. Katakan terus terang ke Chandra.';
+    notesSchedule.schedules = notesSchedule.schedules.filter((x)=>x.id!==item.id); saveNotesSchedule(); broadcastNotesSchedule();
+    return `Jadwal "${item.title}" (${fmtWIB(item.at)}) sudah dihapus. Katakan ke Chandra.`;
+  }
+  if (name === 'add_note') {
+    const text = String(a.text || '').trim().slice(0, 2000);
+    if (!text) return 'Catatan belum ditulis karena isinya kosong. Katakan terus terang ke Chandra.';
+    notesSchedule.notes.unshift({ id: nsId(), text, at: Date.now() }); saveNotesSchedule(); broadcastNotesSchedule();
+    return `Catatan tersimpan: "${text}". Katakan ke Chandra sudah dicatat, bacakan kembali isinya singkat.`;
+  }
+  if (name === 'list_notes') {
+    const q = String(a.query || '').toLowerCase().trim();
+    const list = q ? notesSchedule.notes.filter((n)=>n.text.toLowerCase().includes(q)) : notesSchedule.notes;
+    if (!list.length) return q ? 'Tidak ada catatan yang cocok, katakan terus terang ke Chandra.' : 'Belum ada catatan. Katakan itu ke Chandra.';
+    return 'Catatan Chandra (dari alat, bacakan apa adanya):\n' + list.slice(0,20).map((n,i)=>`${i+1}. ${n.text}`).join('\n');
+  }
+  if (name === 'delete_note') {
+    if (a.all === true) { const g = destructiveGuard('delete_notes_all', a.confirmed === true, ctx, 'menghapus SEMUA catatan'); return g || executeDestructive('delete_notes_all'); }
+    const item = findByQuery(notesSchedule.notes, a.query || a.id, 'text');
+    if (!item) return 'Catatan itu tidak ditemukan, tidak ada yang dihapus. Katakan terus terang ke Chandra.';
+    notesSchedule.notes = notesSchedule.notes.filter((x)=>x.id!==item.id); saveNotesSchedule(); broadcastNotesSchedule();
+    return `Catatan "${item.text}" sudah dihapus. Katakan ke Chandra.`;
+  }
+  if (name === 'reset_notes_schedule') {
+    const g = destructiveGuard('reset_all', a.confirmed === true, ctx, 'menyetel awal lagi catatan DAN jadwal');
+    return g || executeDestructive('reset_all');
+  }
+  return null;
+}
+
+const reconnectStats = { wsConnections: 0, wsDrops: 0, liveReconnects: 0, liveRollovers: 0, lastLiveCloseCode: null, lastWsCloseCode: null };
 const app = express();
 // Dashboard di workers.dev memanggil /health dari origin lain — izinkan CORS.
 app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (req.method === 'OPTIONS') return res.sendStatus(204); next(); });
@@ -533,6 +674,7 @@ app.get('/health', (req, res) => {
     mapsOpenData: true,
     mapsSource: 'OpenStreetMap (Overpass/Photon/Nominatim/OSRM)',
     openDataSearch: true,
+    reconnects: { ...reconnectStats }, notes: notesSchedule.notes.length, schedules: notesSchedule.schedules.filter((x)=>!x.deliveredAt).length, musicDirect: true,
   });
 });
 
@@ -793,15 +935,84 @@ const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'play_music',
-    description: 'Putar musik lewat pencarian YouTube atau Spotify di aplikasi. Panggil HANYA bila Chandra jelas memintamu memutar/membuka musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo" atau "coba nyalakan musik jazz di Spotify". Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti memutar musik.',
+    description: 'Putar musik LANGSUNG di dalam aplikasi Nadia dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama lalu putar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti/jeda (itu control_music).',
     parameters: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Judul lagu, artis, genre, atau kata kunci musik yang diminta. Wajib terisi.' },
-        platform: { type: 'string', enum: ['youtube', 'spotify'], description: 'Platform musik. Kosongkan atau youtube bila tidak disebutkan.' },
+        platform: { type: 'string', enum: ['youtube', 'spotify'], description: 'Platform musik. Kosongkan atau youtube bila tidak disebutkan; spotify hanya bila eksplisit diminta.' },
+        openExternal: { type: 'boolean', description: 'true hanya bila Chandra eksplisit bilang buka di YouTube/Spotify (cara lama, tombol pencarian). Selain itu false/kosongkan: putar langsung di aplikasi.' },
       },
       required: ['query'],
     },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'control_music',
+    description: 'Kontrol musik yang sedang diputar di aplikasi Nadia: jeda (pause), lanjut (resume), berhenti (stop), atau lagu berikutnya (next). Panggil bila Chandra memintanya dengan kata-kata apa pun, misalnya "jeda musiknya", "lanjutkan lagunya", "berhenti musik", "ganti lagu berikutnya". Ini BUKAN perintah berhenti ngobrol/tidur.',
+    parameters: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'stop', 'next'] } }, required: ['action'] },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'add_schedule',
+    description: 'Tambah jadwal/pengingat untuk Chandra. Panggil bila dia memintamu mengingatkan/menjadwalkan sesuatu dengan kata-kata apa pun, misalnya "ingatkan saya besok jam 7 servis motor" atau "tambah jadwal Jumat jam 9 rapat". Hitung datetime ISO dalam WIB dari hari ini (mis. 2026-12-17T07:00:00+07:00). repeat hanya bila dia bilang setiap hari/minggu.',
+    parameters: { type: 'object', properties: {
+      title: { type: 'string', description: 'Isi jadwal/pengingat.' },
+      datetime: { type: 'string', description: 'Tanggal-jam ISO dengan zona +07:00 (WIB).' },
+      repeat: { type: 'string', enum: ['daily', 'weekly'], description: 'Hanya bila berulang.' },
+    }, required: ['title', 'datetime'] },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'list_schedule',
+    description: 'Bacakan jadwal/pengingat Chandra yang akan datang. Panggil bila dia menanyakan jadwal/pengingatnya dengan kata-kata apa pun, misalnya "jadwal saya hari ini apa" atau "pengingat saya apa saja". Jawab hanya dari hasil alat.',
+    parameters: { type: 'object', properties: {} },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'delete_schedule',
+    description: 'Hapus jadwal/pengingat: satu item dengan query kata kunci judulnya, atau SEMUA dengan all=true. Untuk all=true WAJIB dua langkah: panggil dulu tanpa confirmed, tanyakan yakin, lalu panggil lagi confirmed=true HANYA setelah Chandra menjawab ya/yakin di giliran berikutnya.',
+    parameters: { type: 'object', properties: {
+      query: { type: 'string', description: 'Kata kunci judul jadwal yang dihapus (untuk satu item).' },
+      all: { type: 'boolean', description: 'true untuk hapus semua jadwal/pengingat.' },
+      confirmed: { type: 'boolean', description: 'true hanya setelah Chandra mengonfirmasi yakin.' },
+    } },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'add_note',
+    description: 'Tulis/simpan catatan untuk Chandra. Panggil bila dia memintamu mencatat/menulis sesuatu dengan kata-kata apa pun, misalnya "catat: beli oli motor" atau "tulis catatan nomor bengkel...".',
+    parameters: { type: 'object', properties: { text: { type: 'string', description: 'Isi catatan persis seperti yang diminta.' } }, required: ['text'] },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'list_notes',
+    description: 'Bacakan/cari catatan Chandra. Panggil bila dia meminta dibacakan catatannya atau mencari catatan tentang sesuatu, dengan kata-kata apa pun. Isi query bila mencari topik tertentu. Jawab hanya dari hasil alat.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'Kata kunci pencarian catatan, boleh kosong.' } } },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'delete_note',
+    description: 'Hapus catatan: satu item dengan query kata kunci isinya, atau SEMUA dengan all=true. Untuk all=true WAJIB dua langkah: panggil dulu tanpa confirmed, tanyakan yakin, lalu panggil lagi confirmed=true HANYA setelah Chandra menjawab ya/yakin di giliran berikutnya.',
+    parameters: { type: 'object', properties: {
+      query: { type: 'string', description: 'Kata kunci isi catatan yang dihapus (untuk satu item).' },
+      all: { type: 'boolean', description: 'true untuk hapus semua catatan.' },
+      confirmed: { type: 'boolean', description: 'true hanya setelah Chandra mengonfirmasi yakin.' },
+    } },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'reset_notes_schedule',
+    description: 'Setel awal lagi: kosongkan SEMUA catatan DAN jadwal/pengingat seperti baru. WAJIB dua langkah: panggil dulu tanpa confirmed, tanyakan yakin, lalu panggil lagi confirmed=true HANYA setelah Chandra menjawab ya/yakin di giliran berikutnya.',
+    parameters: { type: 'object', properties: { confirmed: { type: 'boolean', description: 'true hanya setelah Chandra mengonfirmasi yakin.' } } },
   },
 }];
 
@@ -1647,7 +1858,7 @@ async function mapsRoute(from, to) {
 const DEVICE_TOOL_NAMES = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
   'look_and_answer', 'take_photo', 'record_video', 'stop_record_video',
-  'record_audio', 'stop_record_audio', 'play_music',
+  'record_audio', 'stop_record_audio', 'play_music', 'control_music',
 ]);
 function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name)); }
 // Keluarga kamera: di Mode Live perintah ini TIDAK menutup sesi — frame
@@ -1660,6 +1871,9 @@ function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name));
 const LIVE_KEEP_CAMERA_TOOLS = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
   'look_and_answer', 'take_photo',
+  // Musik diputar di dalam aplikasi (pemutar YouTube): sesi Live tetap
+  // hidup, aplikasi meredam/menjeda musik saat Nadia bicara.
+  'play_music', 'control_music',
 ]);
 // Daftar alat untuk satu giliran. Saat menjawab pertanyaan lihat yang
 // sudah diorkestrasi server, alat perangkat dimatikan supaya model tidak
@@ -1777,6 +1991,59 @@ async function ensureLiveLookFrame(ws, L, question) {
   // masuk sesi ini selagi kamera masih terbuka tetap sah dijawab.
   return Boolean(ws._cameraOpen && L.lastFrameForwardedAt && ws._live === L && !L.closedByUser);
 }
+// --- Musik langsung dari YouTube (tanpa API key/login) ---
+// Server mengambil halaman hasil pencarian YouTube dan memungut
+// videoId+judul dari ytInitialData (videoRenderer). Aplikasi memutarnya
+// dengan pemutar embed resmi YouTube di dalam aplikasi Nadia.
+function parseYouTubeSearchHtml(html) {
+  const out = []; const seen = new Set();
+  const re = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{6,20})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(String(html || ''))) && out.length < 5) {
+    if (seen.has(m[1])) continue; seen.add(m[1]);
+    let title = m[2];
+    try { title = JSON.parse('"' + m[2] + '"'); } catch (_) {}
+    out.push({ videoId: m[1], title: String(title).slice(0, 160) });
+  }
+  if (!out.length) { // cadangan: pola videoId polos
+    const re2 = /"videoId":"([A-Za-z0-9_-]{11})"/g;
+    while ((m = re2.exec(String(html || ''))) && out.length < 5) {
+      if (seen.has(m[1])) continue; seen.add(m[1]);
+      out.push({ videoId: m[1], title: '' });
+    }
+  }
+  return out;
+}
+async function searchYouTubeVideos(query) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(query) + '&hl=id', {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Accept-Language': 'id-ID,id;q=0.9' },
+    });
+    clearTimeout(t);
+    if (!r.ok) return [];
+    return parseYouTubeSearchHtml(await r.text());
+  } catch (_) { clearTimeout(t); return []; }
+}
+// Kirim perintah putar langsung ke aplikasi; gagal cari = tombol lama.
+async function sendDirectMusic(ws, query, silent) {
+  const videos = await searchYouTubeVideos(query);
+  if (!ws || ws.readyState !== 1) return null;
+  if (videos.length) {
+    ws.send(JSON.stringify({ type: 'play_music', query, videos, silent: Boolean(silent),
+      text: 'Memutar dari YouTube: ' + (videos[0].title || query) }));
+    console.log('[musik] Putar langsung:', query, '->', videos[0].videoId);
+    return videos[0];
+  }
+  const url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
+  ws.send(JSON.stringify({ type: 'open_url', url, platform: 'youtube', silent: Boolean(silent),
+    text: 'Lagu "' + query + '" belum ketemu untuk diputar langsung — ini tombol pencariannya di YouTube.' }));
+  console.log('[musik] Putar langsung gagal cari, tombol cadangan:', query);
+  return null;
+}
+
 // Eksekusi satu alat perangkat. ctx = konteks giliran {ws, live,
 // liveSession, provider, userText, image, deviceUsed, lookImageAttached}.
 // Paling banyak SATU eksekusi perangkat per giliran: panggilan kedua
@@ -1839,14 +2106,29 @@ async function executeDeviceTool(name, args, ctx) {
         console.log('[perintah] play_music ditolak — argumen tidak valid');
         return 'Perintah musik tidak dijalankan karena kata kunci musiknya kosong atau platformnya tidak dikenal. Katakan terus terang musiknya belum bisa diputar.';
       }
-      const platformName = platform === 'spotify' ? 'Spotify' : 'YouTube';
-      const url = platform === 'spotify'
-        ? 'https://open.spotify.com/search/' + encodeURIComponent(query)
-        : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
-      // silent: tombol tetap tampil, tapi aplikasi tidak membacakan teks
-      // ini — pengakuan datang dari jawaban model, jangan dobel.
-      send({ type: 'open_url', url, platform, silent: true, text: 'Membuka ' + platformName + ': ' + query + ' — tinggal ketuk putar ya.' });
-      return done(`Pencarian ${platformName} untuk "${query}" sudah dibuka di aplikasi dengan tombol putar. Akui singkat dan hangat, sebutkan musiknya.`);
+      // Eksplisit buka di Spotify/YouTube: cara lama (tombol pencarian).
+      if (platform === 'spotify' || a.openExternal === true) {
+        const platformName = platform === 'spotify' ? 'Spotify' : 'YouTube';
+        const url = platform === 'spotify'
+          ? 'https://open.spotify.com/search/' + encodeURIComponent(query)
+          : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
+        send({ type: 'open_url', url, platform, silent: true, text: 'Membuka ' + platformName + ': ' + query + ' — tinggal ketuk putar ya.' });
+        return done(`Pencarian ${platformName} untuk "${query}" sudah dibuka di aplikasi dengan tombol putar. Akui singkat dan hangat, sebutkan musiknya.`);
+      }
+      // Langsung putar di aplikasi dari YouTube (permintaan Chandra).
+      ctx.deviceUsed = true;
+      const first = await sendDirectMusic(ws, query, true);
+      console.log('[perintah] play_music (langsung)');
+      return first
+        ? `Musik "${first.title || query}" sedang diputar langsung di aplikasi dari YouTube. Akui singkat dan hangat, sebutkan lagunya; jangan bilang membuka pencarian.`
+        : `Lagu "${query}" belum ketemu untuk diputar langsung, tombol pencarian YouTube sudah ditampilkan di aplikasi. Katakan terus terang begitu.`;
+    }
+    case 'control_music': {
+      const action = String(a.action || '').toLowerCase();
+      if (!['pause', 'resume', 'stop', 'next'].includes(action)) return 'Kontrol musik tidak dijalankan karena aksinya tidak dikenal. Katakan terus terang.';
+      send({ type: 'music_control', action });
+      const label = { pause: 'dijeda', resume: 'dilanjutkan', stop: 'dihentikan', next: 'diganti lagu berikutnya' }[action];
+      return done(`Musik di aplikasi sudah ${label}. Akui sangat singkat dan hangat.`);
     }
     case 'look_and_answer': {
       const question = String(a.question || ctx.userText || 'Ini apa?').trim().slice(0, 500) || 'Ini apa?';
@@ -1913,6 +2195,7 @@ async function runToolCall(toolName, args, ctx) {
     else if (toolName === 'maps_place') result = await mapsPlace(String(a.query || ''), String(a.location || ''), a, ctx || {});
     else if (toolName === 'maps_route') result = await mapsRoute(String(a.from || ''), String(a.to || ''));
     else if (toolName === 'current_location') result = await currentLocationInfo(ctx || {});
+    else if (['add_schedule','list_schedule','delete_schedule','add_note','list_notes','delete_note','reset_notes_schedule'].includes(toolName)) result = await runNotesScheduleTool(toolName, a, ctx || {});
     else {
       // Nama tak dikenal TIDAK boleh jatuh ke web_search (dulu begitu):
       // perintah perangkat yang salah nama bisa berubah jadi pencarian.
@@ -2409,13 +2692,13 @@ const MUSIC_OPEN_RE = /^\s*(?:nadia[,\s]*)?buka\s+(?:musik|lagu)\b(.*)$/i;
 const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 function parseMusicCommand(text) {
   const s = String(text || '');
-  let query, rawPlatform;
+  let query, rawPlatform, o = null;
   const m = MUSIC_RE.exec(s);
   if (m) {
     query = (m[1] || '').trim().replace(/^(lagu|musik)\s+/i, '');
     rawPlatform = (m[2] || '').toLowerCase();
   } else {
-    const o = MUSIC_OPEN_RE.exec(s);
+    o = MUSIC_OPEN_RE.exec(s);
     if (!o) return null;
     const t = MUSIC_TAIL_RE.exec(o[1] || '');
     query = (t && t[1] ? t[1] : '').trim();
@@ -2428,14 +2711,44 @@ function parseMusicCommand(text) {
   const url = isSpotify
     ? 'https://open.spotify.com/search/' + encodeURIComponent(query)
     : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
-  return { query, platform, platformName, url };
+  // "buka ... di youtube/spotify" eksplisit = cara lama (tombol).
+  // "putar ..." (termasuk "putar ... di youtube") = langsung putar di
+  // aplikasi dari YouTube, sesuai perintah Chandra.
+  const external = isSpotify || (Boolean(o) && Boolean(rawPlatform));
+  return { query, platform, platformName, url, external };
 }
 function handleMusicCommand(ws, text) {
   const music = parseMusicCommand(text);
   if (!music) return false;
-  ws.send(JSON.stringify({ type: 'open_url', url: music.url, platform: music.platform, text: 'Membuka ' + music.platformName + ': ' + music.query + ' — tinggal ketuk putar ya.' }));
+  if (music.external) {
+    ws.send(JSON.stringify({ type: 'open_url', url: music.url, platform: music.platform, text: 'Membuka ' + music.platformName + ': ' + music.query + ' — tinggal ketuk putar ya.' }));
+    console.log('[musik] Buka ' + music.platform + ': ' + music.query);
+  } else {
+    // Langsung cari + putar di aplikasi; state IDLE dikirim sekarang,
+    // pesan play_music menyusul begitu hasil pencarian YouTube tiba.
+    sendDirectMusic(ws, music.query, false).catch(() => {});
+  }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
-  console.log('[musik] Buka ' + music.platform + ': ' + music.query);
+  return true;
+}
+// Kontrol musik di aplikasi: jeda/lanjut/berhenti/berikutnya.
+// "berhenti musik" BUKAN perintah tidur (isStopCommand mengecualikan).
+const MUSIC_CONTROL_RE = new RegExp('^\\s*' + '(?:(?:nadia|nadya|dia)(?:\\s*,\\s*|\\s+))?' +
+  '(?:(jeda|pause|tunda)|(lanjutkan|lanjut|resume|putar lagi)|(berhenti|stop|matikan|hentikan)|(berikutnya|next|ganti lagu|lagu berikutnya))' +
+  '\\s*(?:musiknya|lagunya|musik|lagu)?(?:\\s+(?:dong|ya|deh))?[.!?\\s]*$', 'i');
+function handleMusicControlCommand(ws, text) {
+  const m = MUSIC_CONTROL_RE.exec(String(text || '').trim());
+  if (!m) return false;
+  // "lanjut" polos tanpa kata musik/lagu bisa berarti lanjut ngobrol:
+  // hanya terima bila ada kata musik/lagu atau frasa "putar lagi".
+  const t = String(text || '');
+  if (m[2] && !/musik|lagu|putar lagi/i.test(t)) return false;
+  if (m[1] && !/musik|lagu|jeda|pause/i.test(t)) return false;
+  const action = m[1] ? 'pause' : m[2] ? 'resume' : m[3] ? 'stop' : 'next';
+  if (action === 'stop' && !/musik|lagu/i.test(t)) return false;
+  ws.send(JSON.stringify({ type: 'music_control', action }));
+  ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  console.log('[musik] Kontrol:', action);
   return true;
 }
 
@@ -2917,7 +3230,9 @@ function loadLiveSDK() {
   if (global.__NADIA_LIVE_SDK) return global.__NADIA_LIVE_SDK;
   try { return require('@google/genai'); } catch (_) { return null; }
 }
-// Backoff sambung ulang Mode Live: 2/5/10/20 detik, lalu tiap 30 detik
+// Backoff sambung ulang Mode Live: percobaan pertama 0,3 detik (sesi
+// yang putus karena diam/GoAway biasanya langsung bisa disambung lagi),
+// lalu 2/5/10/20 detik, lalu tiap 30 detik
 // TANPA batas percobaan selama saklar Live di aplikasi masih nyala.
 // Kasus 2026-12-14: sesi putus 1011 selagi kamera terbuka, reconnect
 // cepat 1/2/4 detik semuanya ditolak 1008 (sesi segar pun mati dalam
@@ -2925,10 +3240,20 @@ function loadLiveSDK() {
 // robot (TTS jalur lama habis kuota). Mandat Chandra: Mode Live utama
 // dan permanen — pulih sendiri, tidak menyerah, tidak pakai toggling.
 // Jeda bisa di-override lewat env hanya untuk harness uji.
-const LIVE_RECONNECT_DELAYS = (process.env.NADIA_LIVE_RECONNECT_DELAYS_MS || '2000,5000,10000,20000')
+const LIVE_RECONNECT_DELAYS = (process.env.NADIA_LIVE_RECONNECT_DELAYS_MS || '300,2000,5000,10000,20000')
   .split(',').map((s) => parseInt(s, 10)).filter((n) => Number.isFinite(n) && n >= 0);
 const LIVE_RECONNECT_MAX_DELAY = parseInt(process.env.NADIA_LIVE_RECONNECT_MAX_DELAY_MS || '30000', 10) || 30000;
 const LIVE_STABLE_MS = parseInt(process.env.NADIA_LIVE_STABLE_MS || '30000', 10) || 30000;
+// Rollover proaktif: Google menutup sesi Live setelah ~120 detik tanpa
+// aktivitas bicara (1008) dan koneksi ~10 menit (GoAway). Daripada
+// menunggu ditutup lalu tampil "menyambung ulang", server mengganti
+// sesi sendiri SEBELUM batas itu saat sedang diam — diam-diam, tanpa
+// live_recovering/status, dengan handle resumption + histori, dan
+// audio mic selama pergantian dibuffer lalu diputar ke sesi baru.
+const LIVE_IDLE_ROLLOVER_MS = parseInt(process.env.NADIA_LIVE_IDLE_ROLLOVER_MS || '100000', 10) || 100000;
+const LIVE_AGE_ROLLOVER_MS = parseInt(process.env.NADIA_LIVE_AGE_ROLLOVER_MS || '510000', 10) || 510000;
+const LIVE_AUDIO_BUFFER_MAX = 40; // ~4 detik chunk 100 ms
+const LIVE_AUDIO_BUFFER_MAX_AGE_MS = 6000;
 // Frame berkala yang diteruskan ke sesi Live dibatasi satu per 5 detik
 // (aplikasi juga mengirim 5 detik/480px selagi Live nyala): video
 // membakar token jauh lebih cepat dari audio dan sesi audio+video
@@ -2955,19 +3280,24 @@ function scheduleLiveReconnect(ws, L, why) {
   L.reconnects++;
   L.active = false;
   L.connecting = true; // pemulihan tertunda — startLiveSession tidak dobel
-  console.log(`[live] Sambung ulang #${L.reconnects} dalam ${delay} ms (${why || 'sesi putus'})`);
+  reconnectStats.liveReconnects++;
+  console.log(`[live] Sambung ulang #${L.reconnects} (total ${reconnectStats.liveReconnects}) dalam ${delay} ms (${why || 'sesi putus'})`);
   try {
     ws.send(JSON.stringify({
       type: 'live_recovering', attempt: L.reconnects, delayMs: delay,
       message: 'Mode Live terputus — menyambung ulang sendiri…',
     }));
-    ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+    // Tanpa state PROCESSING: status "Memproses…" yang berkedip tiap
+    // putus singkat membuat Nadia terasa sering menyambung ulang.
+    // Aplikasi menampilkan status hanya bila belum pulih >6 detik.
   } catch (_) {}
   L.reconnectTimer = setTimeout(() => {
     L.reconnectTimer = null;
-    if (!ws._live || ws._live !== L || L.closedByUser || ws.readyState !== 1) return;
+    const owner = L.ownerWs || ws;
+    if (!owner._live || owner._live !== L || L.closedByUser) return;
+    if (owner.readyState !== 1) { L.connecting = false; L.needsReconnect = true; return; }
     L.connecting = true;
-    liveConnect(ws, L);
+    liveConnect(owner, L);
   }, delay);
   return true;
 }
@@ -2996,6 +3326,36 @@ function scheduleLiveDeviceClose(ws, L) {
 // tidak pernah bisa resume konteks lama. Simpan di level modul supaya
 // sesi Live baru di koneksi baru tetap bisa resume. Handle berlaku 2 jam
 // (dokumen Google).
+// Reattach sesi Live: WS aplikasi di HP sering putus beberapa menit
+// sekali (jaringan/layar mati/proxy) padahal sesi Live ke Google masih
+// sehat. Dulu putus WS = sesi Live dibersihkan, lalu sesi baru 7-11
+// detik kemudian — terasa "sering menyambung ulang". Sekarang sesi
+// ditahan masa tenggang (default 60 detik) berkunci client-id persisten
+// dari aplikasi; WS baru dengan client-id sama memasang lagi sesi yang
+// sama (konteks utuh, tanpa sesi Google baru).
+const LIVE_REATTACH_GRACE_MS = parseInt(process.env.NADIA_LIVE_REATTACH_GRACE_MS || '60000', 10) || 60000;
+const liveSessionsByClient = new Map(); // clientId -> L
+function detachLiveSession(ws, L) {
+  L.detachedAt = Date.now();
+  L.detachedWs = ws;
+  clearLiveRolloverTimer(L);
+  console.log(`[live] WS putus — sesi Live ditahan ${Math.round(LIVE_REATTACH_GRACE_MS / 1000)} dtk untuk reattach`);
+  if (L.reattachTimer) clearTimeout(L.reattachTimer);
+  L.reattachTimer = setTimeout(() => {
+    L.reattachTimer = null;
+    if (!L.detachedAt || L.closedByUser) return;
+    console.log('[live] Masa tenggang reattach habis — sesi Live ditutup');
+    if (L.clientId && liveSessionsByClient.get(L.clientId) === L) liveSessionsByClient.delete(L.clientId);
+    const oldWs = L.detachedWs;
+    if (oldWs) { oldWs._live = L; liveSavePartialTurn(oldWs); oldWs._live = null; }
+    L.closedByUser = true;
+    clearLiveDeviceCloseTimer(L);
+    if (L.reconnectTimer) clearTimeout(L.reconnectTimer);
+    const sess = L.session; L.session = null; L.active = false; L.connecting = false;
+    if (sess) { try { const r = sess.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
+  }, LIVE_REATTACH_GRACE_MS);
+  if (L.reattachTimer.unref) L.reattachTimer.unref();
+}
 let lastLiveResumptionHandle = null;
 let lastLiveResumptionHandleAt = 0;
 const LIVE_RESUMPTION_HANDLE_MAX_AGE_MS = 90 * 60 * 1000;
@@ -3056,7 +3416,27 @@ function liveFinalizeTurn(ws) {
       stopLiveSession(ws, 'sleep');
       return;
     }
-    if (handleMusicCommand(ws, userText) || handleAudioCommand(ws, userText)) {
+    // Konfirmasi hapus-semua/setel-awal: jalankan, sesi tetap hidup.
+    if (handlePendingConfirmation(ws, userText)) {
+      if (modelText) { /* pengakuan model tidak perlu dobel */ }
+      L.deviceContext = null;
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      return;
+    }
+    // Musik langsung + kontrol musik: sesi Live TETAP hidup (pemutar di
+    // aplikasi). Lewati bila alat model sudah menjalankannya giliran ini.
+    const deviceAlreadyUsed = Boolean(L.deviceContext && L.deviceContext.deviceUsed);
+    if (!deviceAlreadyUsed && (handleMusicControlCommand(ws, userText) || handleMusicCommand(ws, userText))) {
+      console.log('[live] Perintah musik di Live, sesi tetap hidup:', userText.slice(0, 40));
+      if (userText) sharedHistory.push({ role: 'user', content: userText });
+      if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+      saveHistory(sharedHistory);
+      ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+      L.deviceContext = null;
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      return;
+    }
+    if (!deviceAlreadyUsed && handleAudioCommand(ws, userText)) {
       console.log('[live] Perintah lokal di Live, sesi ditutup:', userText.slice(0, 40));
       stopLiveSession(ws, 'command');
       return;
@@ -3170,6 +3550,7 @@ function handleLiveMessage(ws, msg) {
     return;
   }
   if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
+    L.lastActivityAt = Date.now();
     // Alat dijalankan lewat runToolCall yang sama dengan jalur lama
     // (Tavily/cuaca/maps); hasilnya dikirim balik sebagai FunctionResponse.
     // Live TIDAK menangani hasil tool otomatis — wajib manual (dokumen
@@ -3227,6 +3608,7 @@ function handleLiveMessage(ws, msg) {
   }
   const sc = msg.serverContent;
   if (!sc) return;
+  if (sc.interrupted || sc.modelTurn || sc.inputTranscription || sc.outputTranscription || sc.turnComplete) L.lastActivityAt = Date.now();
   if (sc.interrupted) {
     // Pengguna memotong Nadia: buang audio yang belum diputar di aplikasi,
     // finalisasi giliran dengan transkrip parsial yang sudah terdengar.
@@ -3286,6 +3668,8 @@ function liveSetupReady(ws, L) {
   if (!ws._live || ws._live !== L || L.active || L.closedByUser) return;
   L.active = true;
   L.connecting = false;
+  L.sessionStartedAt = Date.now();
+  L.lastActivityAt = Date.now();
   ws.send(JSON.stringify({ type: 'live_ready', model: GEMINI_LIVE_MODEL, voice: GEMINI_LIVE_VOICE }));
   ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
   console.log(`[live] Sesi Live terbuka (${GEMINI_LIVE_MODEL}, suara ${GEMINI_LIVE_VOICE})`);
@@ -3307,6 +3691,45 @@ function liveSetupReady(ws, L) {
   // pemakaian panjang mulai lagi dari backoff terpendek.
   if (L.stableTimer) clearTimeout(L.stableTimer);
   L.stableTimer = setTimeout(() => { L.reconnects = 0; }, LIVE_STABLE_MS);
+  // Putar audio mic yang dibuffer selama sesi diganti/disambung ulang
+  // (hanya yang masih segar) supaya ucapan Chandra di jeda singkat
+  // itu tidak hilang.
+  if (Array.isArray(L.audioBuffer) && L.audioBuffer.length) {
+    const now = Date.now();
+    const fresh = L.audioBuffer.filter((c) => now - c.at <= LIVE_AUDIO_BUFFER_MAX_AGE_MS);
+    L.audioBuffer = [];
+    for (const c of fresh) {
+      try {
+        const r = L.session.sendRealtimeInput({ audio: { data: c.data, mimeType: 'audio/pcm;rate=16000' } });
+        if (r && r.catch) r.catch(() => {});
+      } catch (_) { break; }
+    }
+    if (fresh.length) console.log(`[live] ${fresh.length} chunk audio buffer diputar ke sesi baru`);
+  }
+  startLiveRolloverTimer(ws, L);
+}
+// Pemeriksa rollover proaktif per sesi: tiap 10 detik, bila sesi aktif,
+// tidak sedang bicara/menunggu perintah, dan (diam >= batas diam ATAU
+// umur sesi >= batas umur dengan jeda bicara singkat), ganti sesi
+// diam-diam sebelum Google menutupnya (1008/GoAway).
+function startLiveRolloverTimer(ws, L) {
+  if (L.rolloverTimer) clearInterval(L.rolloverTimer);
+  const tickMs = Math.max(200, Math.min(10000, Math.floor(LIVE_IDLE_ROLLOVER_MS / 4)));
+  L.rolloverTimer = setInterval(() => {
+    if (!ws._live || ws._live !== L || L.closedByUser || !L.active || L.speaking || L.pendingDeviceClose) return;
+    const now = Date.now();
+    const idleMs = now - (L.lastActivityAt || L.sessionStartedAt || now);
+    const ageMs = now - (L.sessionStartedAt || now);
+    if (idleMs >= LIVE_IDLE_ROLLOVER_MS || (ageMs >= LIVE_AGE_ROLLOVER_MS && idleMs >= 5000)) {
+      reconnectStats.liveRollovers++;
+      console.log(`[live] Rollover proaktif #${reconnectStats.liveRollovers} (diam ${Math.round(idleMs / 1000)} dtk, umur sesi ${Math.round(ageMs / 1000)} dtk) — ganti sesi sebelum batas Google`);
+      restartLiveSession(ws, 'rollover proaktif', { silent: true });
+    }
+  }, tickMs);
+  if (L.rolloverTimer.unref) L.rolloverTimer.unref();
+}
+function clearLiveRolloverTimer(L) {
+  if (L && L.rolloverTimer) { clearInterval(L.rolloverTimer); L.rolloverTimer = null; }
 }
 
 async function liveConnect(ws, L, retriedWithoutHandle = false) {
@@ -3351,9 +3774,9 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
         // menunggu setupComplete (liveSetupReady). Mengirim sebelum
         // setup selesai membuat Google menutup sesi dengan 1008.
         onopen: () => { console.log('[live] Soket Live terbuka — menunggu setup selesai'); },
-        onmessage: (m) => { if (gen === L.sessionGen) handleLiveMessage(ws, m); },
+        onmessage: (m) => { if (gen === L.sessionGen) handleLiveMessage(L.ownerWs || ws, m); },
         onerror: (e) => { if (gen === L.sessionGen) console.error('[live] Error sesi:', (e && e.message) || e); },
-        onclose: (e) => { if (gen === L.sessionGen) liveOnClose(ws, e); },
+        onclose: (e) => { if (gen === L.sessionGen) liveOnClose(L.ownerWs || ws, e); },
       },
     });
     L.session = session;
@@ -3384,7 +3807,28 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
 
 function startLiveSession(ws) {
   const L = ws._live;
-  if (L && (L.active || L.connecting)) return; // sudah jalan / sedang nyambung (termasuk reconnect tertunda)
+  if (L && !L.closedByUser) {
+    // Sesi hasil reattach / sudah ada: pasang pemilik baru, dan bila
+    // sesi Google-nya masih aktif beri tahu aplikasi live_ready lagi
+    // (tanpa membuka sesi baru). Bila sesi mati saat WS putus,
+    // sambungkan lagi sekarang.
+    L.ownerWs = ws;
+    L.detachedAt = 0;
+    if (L.reattachTimer) { clearTimeout(L.reattachTimer); L.reattachTimer = null; }
+    if (ws._clientId) { L.clientId = ws._clientId; liveSessionsByClient.set(ws._clientId, L); }
+    if (L.active && L.session) {
+      ws.send(JSON.stringify({ type: 'live_ready', model: GEMINI_LIVE_MODEL, voice: GEMINI_LIVE_VOICE }));
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      startLiveRolloverTimer(ws, L);
+      console.log('[live] Sesi Live reattach — lanjut tanpa sesi baru');
+      return;
+    }
+    if (L.connecting) return;
+    L.connecting = true;
+    L.needsReconnect = false;
+    liveConnect(ws, L);
+    return;
+  }
   if (!GEMINI_API_KEY) {
     ws.send(JSON.stringify({ type: 'live_error', message: 'Mode Live butuh GEMINI_API_KEY — belum dikonfigurasi di server.' }));
     return;
@@ -3407,7 +3851,12 @@ function startLiveSession(ws) {
     deviceContext: null, // konteks alat perangkat giliran berjalan
     pendingDeviceClose: false, // alat musik/rekam jalan; tutup setelah pengakuan
     deviceCloseTimer: null,
+    lastActivityAt: Date.now(), sessionStartedAt: 0,
+    audioBuffer: [], rolloverTimer: null,
   };
+  live.ownerWs = ws;
+  live.clientId = ws._clientId || null;
+  if (ws._clientId) liveSessionsByClient.set(ws._clientId, live);
   ws._live = live;
   liveConnect(ws, live);
 }
@@ -3421,11 +3870,14 @@ function stopLiveSession(ws, reason) {
   if (!L) return;
   liveSavePartialTurn(ws); // giliran parsial jangan hilang saat sesi ditutup
   L.closedByUser = true;
+  if (L.clientId && liveSessionsByClient.get(L.clientId) === L) liveSessionsByClient.delete(L.clientId);
+  if (L.reattachTimer) { clearTimeout(L.reattachTimer); L.reattachTimer = null; }
   clearLiveDeviceCloseTimer(L);
   L.pendingDeviceClose = false;
   L.deviceContext = null;
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
+  clearLiveRolloverTimer(L);
   const s = L.session;
   L.session = null;
   L.active = false;
@@ -3448,7 +3900,7 @@ function stopLiveSession(ws, reason) {
 // live_error — ia hanya menerima live_ready lagi dari sesi baru, seolah
 // sesi pulih sendiri. Kalau sambung barunya gagal, pemulihan backoff
 // yang mengambil alih (live_recovering, saklar tetap nyala).
-function restartLiveSession(ws, reason) {
+function restartLiveSession(ws, reason, opts) {
   const L = ws._live;
   if (!L || L.closedByUser) return;
   console.error('[live] Restart sesi (' + (reason || 'tidak merespons') + ')');
@@ -3458,6 +3910,7 @@ function restartLiveSession(ws, reason) {
   L.deviceContext = null;
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.reconnectTimer) { clearTimeout(L.reconnectTimer); L.reconnectTimer = null; }
+  clearLiveRolloverTimer(L);
   const s = L.session;
   L.sessionGen = (L.sessionGen || 0) + 1; // callback sesi lama diabaikan
   L.session = null;
@@ -3469,7 +3922,9 @@ function restartLiveSession(ws, reason) {
   L.speaking = false;
   if (s) { try { const r = s.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
   if (ws.readyState !== 1) { ws._live = null; return; }
-  ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+  // Rollover/watchdog: tanpa state PROCESSING supaya status tidak
+  // berkedip; aplikasi hanya menampilkan status bila lama belum pulih.
+  if (!(opts && opts.silent)) { /* tetap diam juga untuk watchdog */ }
   L.connecting = true;
   liveConnect(ws, L);
 }
@@ -3498,6 +3953,8 @@ function liveOnClose(ws, e) {
   // dashboard ("You excee…") sehingga penyebab pastinya tidak terbaca.
   const closeCode = (e && e.code) || 'tanpa kode';
   const closeReason = (e && (e.reason || e.message)) || '';
+  reconnectStats.lastLiveCloseCode = closeCode;
+  clearLiveRolloverTimer(L);
   console.error(`[live] Sesi tertutup (kode ${closeCode})${closeReason ? ': ' + closeReason : ''}`);
   const pendingUserText = (L.userText || '').trim();
   const pendingModelText = (L.modelText || '').trim();
@@ -3508,6 +3965,13 @@ function liveOnClose(ws, e) {
   L.session = null;
   if (L.stableTimer) { clearTimeout(L.stableTimer); L.stableTimer = null; }
   if (L.closedByUser) { ws._live = null; return; } // sudah ditutup sengaja
+  if (L.detachedAt) {
+    // Sesi Google mati selagi WS aplikasi putus: tahan objek sesi untuk
+    // reattach; sambung ulang saat aplikasi kembali (startLiveSession).
+    L.needsReconnect = true;
+    console.log('[live] Sesi tertutup selagi WS putus — ditahan untuk reattach');
+    return;
+  }
   if (ws.readyState !== 1) { ws._live = null; return; } // koneksi browser sudah putus
   if (L.pendingDeviceClose) {
     // Perintah musik/rekam sudah dieksekusi dan sesi memang akan ditutup
@@ -3532,13 +3996,12 @@ function liveOnClose(ws, e) {
   if (L.goAway) {
     L.goAway = false;
     L.reconnects = 0;
-    console.log('[live] GoAway — sambung ulang sesi (terencana)');
-    ws.send(JSON.stringify({ type: 'state', state: 'PROCESSING' }));
+    console.log('[live] GoAway — sambung ulang sesi (terencana, diam-diam)');
     L.reconnectTimer = setTimeout(() => {
       if (!ws._live || ws._live !== L || L.closedByUser) return;
       L.connecting = true;
       liveConnect(ws, L);
-    }, 500);
+    }, 300);
     return;
   }
   // Putus tak terencana: sambung ulang dengan backoff 2/5/10/20 detik
@@ -3630,7 +4093,48 @@ async function googleIdTTS(text) {
   return Buffer.concat(parts);
 }
 
-wss.on('connection', (ws) => {
+// Heartbeat WS server<->aplikasi: tanpa ini soket idle (mode bangun/
+// diam, jaringan HP/NAT/proxy) putus diam-diam dan aplikasi baru tahu
+// saat kirim berikutnya gagal — terasa "sering menyambung ulang".
+// Server ping tiap 25 detik; soket yang tidak pong >75 detik dianggap
+// mati dan diterminasi supaya aplikasi menyambung ulang bersih.
+// Aplikasi juga ping JSON tiap 20 detik (server balas pong di handler).
+const WS_HEARTBEAT_MS = parseInt(process.env.NADIA_WS_HEARTBEAT_MS || '25000', 10) || 25000;
+const wsHeartbeatTimer = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client._lastPongAt && Date.now() - client._lastPongAt > WS_HEARTBEAT_MS * 3) {
+      console.log('[ws] Soket tidak pong >' + Math.round(WS_HEARTBEAT_MS * 3 / 1000) + ' dtk — diterminasi (sambung ulang bersih)');
+      try { client.terminate(); } catch (_) {}
+      continue;
+    }
+    try { client.ping(); } catch (_) {}
+  }
+}, WS_HEARTBEAT_MS);
+if (wsHeartbeatTimer.unref) wsHeartbeatTimer.unref();
+
+wss.on('connection', (ws, req) => {
+  try {
+    const cid = new URL(req.url, 'http://localhost').searchParams.get('cid') || '';
+    if (/^[A-Za-z0-9-]{8,64}$/.test(cid)) ws._clientId = cid;
+  } catch (_) {}
+  if (ws._clientId) {
+    const existing = liveSessionsByClient.get(ws._clientId);
+    if (existing && !existing.closedByUser) {
+      const oldOwner = existing.ownerWs;
+      if (oldOwner && oldOwner !== ws && oldOwner._live === existing) oldOwner._live = null; // soket lama tidak boleh membersihkan sesi ini
+      existing.ownerWs = ws;
+      existing.detachedAt = 0;
+      if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
+      if (existing.deviceContext) existing.deviceContext.ws = ws;
+      ws._live = existing;
+      console.log('[live] WS baru memasang lagi sesi Live yang ditahan (reattach)');
+    }
+  }
+  reconnectStats.wsConnections++;
+  ws._connectedAt = Date.now();
+  ws._lastPongAt = Date.now();
+  ws.on('pong', () => { ws._lastPongAt = Date.now(); });
+  console.log(`[ws] Koneksi aplikasi #${reconnectStats.wsConnections} (putus sebelumnya: ${reconnectStats.wsDrops})`);
   const history = sharedHistory; // histori bersama antar koneksi, dimuat dari disk saat startup; max 10 turn terakhir
   // Titik terakhir tetap tersedia walau WS baru (reconnect / restart Live):
   // pasang ke koneksi ini dengan umur aslinya.
@@ -3639,17 +4143,29 @@ wss.on('connection', (ws) => {
     ws._locAt = lastKnownLocation.at;
   }
   ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
+  syncNotesSchedule(ws);
+  setTimeout(() => checkDueReminders(), 800); // pengingat terlewat saat aplikasi tertutup
 
   ws.on('message', async (raw) => {
     // Pesan teks JSON = kontrol; pesan binary = audio.
     if (typeof raw === 'string' || (Buffer.isBuffer(raw) && raw[0] === 0x7b)) {
       try {
         const msg = JSON.parse(raw.toString());
+        ws._lastPongAt = Date.now();
         if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
         // Lokasi GPS realtime dari HP pengguna (dikirim aplikasi tiap posisi
         // berubah, saat tombol Lokasi aktif). Disimpan per koneksi, dipakai
         // untuk turn suara: transkrip Whisper tidak membawa lokasi, jadi
         // tag lokasi ditempel di sini sebelum runTurn.
+        if (msg.type === 'notes_schedule_list') { syncNotesSchedule(ws); return; }
+        if (msg.type === 'delete_note_id' && typeof msg.id === 'string') {
+          notesSchedule.notes = notesSchedule.notes.filter((x) => x.id !== msg.id);
+          saveNotesSchedule(); broadcastNotesSchedule(); return;
+        }
+        if (msg.type === 'delete_schedule_id' && typeof msg.id === 'string') {
+          notesSchedule.schedules = notesSchedule.schedules.filter((x) => x.id !== msg.id);
+          saveNotesSchedule(); broadcastNotesSchedule(); return;
+        }
         if (msg.type === 'location') {
           if (!validCoords(msg.lat, msg.lon)) {
             ws.send(JSON.stringify({ type: 'location_error', message: 'Titik lokasi tidak valid — ketuk 📍 lagi untuk mengirim ulang.' }));
@@ -3743,7 +4259,26 @@ wss.on('connection', (ws) => {
         if (msg.type === 'live_restart') { restartLiveSession(ws, 'watchdog aplikasi'); return; }
         if (msg.type === 'live_audio' && typeof msg.data === 'string') {
           const L = ws._live;
+          // Sesi sedang diganti/disambung ulang: buffer audio mic
+          // (maks ~4 dtk) untuk diputar ke sesi baru — ucapan di jeda
+          // singkat tidak hilang dan reconnect terasa mulus.
+          if (L && !L.active && L.connecting && !L.closedByUser &&
+              msg.data.length > 0 && msg.data.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(msg.data)) {
+            L.audioBuffer = L.audioBuffer || [];
+            L.audioBuffer.push({ at: Date.now(), data: msg.data });
+            if (L.audioBuffer.length > LIVE_AUDIO_BUFFER_MAX) L.audioBuffer.splice(0, L.audioBuffer.length - LIVE_AUDIO_BUFFER_MAX);
+            return;
+          }
           if (L && L.active && L.session) {
+            // Aktivitas bicara untuk rollover proaktif: RMS PCM16 chunk
+            // ini; hening tidak dihitung (Google menghitung aktivitas,
+            // bukan sekadar frame audio).
+            try {
+              const buf = Buffer.from(msg.data, 'base64');
+              let sum = 0; const n = Math.floor(buf.length / 2);
+              for (let i = 0; i < n; i += 4) { const v = buf.readInt16LE(i * 2) / 32768; sum += v * v; }
+              if (n && Math.sqrt(sum / Math.ceil(n / 4)) > 0.015) L.lastActivityAt = Date.now();
+            } catch (_) {}
             const d = msg.data;
             if (d.length > 0 && d.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(d)) {
               try {
@@ -3775,6 +4310,8 @@ wss.on('connection', (ws) => {
             console.log('[tidur] Perintah berhenti:', text.slice(0, 40));
             return;
           }
+          if (handlePendingConfirmation(ws, text)) return;
+          if (handleMusicControlCommand(ws, text)) return;
           if (handleMusicCommand(ws, text)) return;
           if (handleAudioCommand(ws, text)) return;
           if (handleLiveViewCommand(ws, text)) return;
@@ -3812,6 +4349,8 @@ wss.on('connection', (ws) => {
         console.log('[tidur] Perintah berhenti (suara):', text.slice(0, 40));
         return;
       }
+      if (handlePendingConfirmation(ws, text)) return;
+      if (handleMusicControlCommand(ws, text)) return;
       if (handleMusicCommand(ws, text)) return;
       if (handleAudioCommand(ws, text)) return;
       if (handleLiveViewCommand(ws, text)) return;
@@ -3829,13 +4368,23 @@ wss.on('connection', (ws) => {
 
   // Browser putus: tutup sesi Live-nya (tanpa kirim apa pun — socket mati),
   // batalkan reconnect yang tertunda supaya tidak nyambung ke mana-mana.
-  ws.on('close', () => {
+  ws.on('close', (code) => {
+    reconnectStats.wsDrops++;
+    reconnectStats.lastWsCloseCode = code || null;
+    console.log(`[ws] Koneksi aplikasi putus (kode ${code || '-'}, durasi ${Math.round((Date.now() - (ws._connectedAt || Date.now())) / 1000)} dtk, total putus ${reconnectStats.wsDrops})`);
     if (ws._live) {
       const L = ws._live;
+      if (ws._clientId && !L.closedByUser) {
+        // Tahan sesi Live untuk reattach; jangan dibersihkan sekarang.
+        ws._live = null;
+        detachLiveSession(ws, L);
+        return;
+      }
       console.log('[live] Koneksi browser putus — sesi Live dibersihkan (aplikasi akan menyambung ulang sendiri saat WS kembali)');
       liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang
       clearLiveDeviceCloseTimer(L);
       L.closedByUser = true;
+      clearLiveRolloverTimer(L);
       if (L.reconnectTimer) clearTimeout(L.reconnectTimer);
       ws._live = null;
       if (L.session) { try { const r = L.session.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
