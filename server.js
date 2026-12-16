@@ -3790,10 +3790,18 @@ function extractEmbeddedLiveCommand(text) {
 function extractAddressedSpeech(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const m = /(?:^|\s)(nadia|nadya)[\s,]+(.+)$/i.exec(t);
-  if (!m) return null;
-  const rest = (m[2] || '').trim();
-  if (rest.split(/\s+/).filter(Boolean).length < 2) return null;
-  return 'Nadia, ' + rest;
+  if (m) {
+    const rest = (m[2] || '').trim();
+    if (rest.split(/\s+/).filter(Boolean).length < 2) return null;
+    return 'Nadia, ' + rest;
+  }
+  // Konsep Chandra: bicara langsung dijawab, tanpa memanggil nama
+  // dulu — juga di tengah musik. Perintah/pertanyaan jelas tanpa
+  // nama ("tolong catat...", "jam berapa sekarang", "apa kabar")
+  // yang ditelan [DIAM] diminta jawab ulang; lirik biasa yang
+  // tidak diawali kata perintah/pertanyaan tetap diam.
+  if (/^(tolong|coba|apa|siapa|kapan|di ?mana|bagaimana|kenapa|berapa|jam berapa|catat|ingatkan|buka|tutup|lihat|foto|rekam|hapus|jadwal|cuaca|berita|halo|hai|hei|assalamualaikum)\b/i.test(t) && t.split(/\s+/).length >= 2) return t;
+  return null;
 }
 
 
@@ -3829,7 +3837,7 @@ function rememberModelText(L, text) {
   L.recentModelTexts.push({ text: t, at: Date.now() });
   if (L.recentModelTexts.length > 4) L.recentModelTexts.splice(0, L.recentModelTexts.length - 4);
 }
-const CLEAR_INTENT_RE = /\b(catat|ingatkan|jadwal|hapus (catatan|jadwal)|buka kamera|tutup kamera|lihat ini|foto saya|rekam (suara|video)|berhenti rekam|jam berapa|cuaca|berita)\b/i;
+const CLEAR_INTENT_RE = /^(tolong|coba|apa|siapa|kapan|di ?mana|bagaimana|kenapa|berapa)\b|\b(catat|ingatkan|jadwal|hapus (catatan|jadwal)|buka kamera|tutup kamera|lihat ini|foto saya|rekam (suara|video)|berhenti rekam|jam berapa|cuaca|berita)\b/i;
 function isAddressedToNadia(text, ws) {
   const t = String(text || '').trim();
   if (!t) return false;
