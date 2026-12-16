@@ -4623,6 +4623,15 @@ wss.on('connection', (ws, req) => {
         // Aplikasi melapor persen volume slidernya (saat tersambung +
         // tiap digeser manual) supaya perintah suara berikutnya dan
         // konfirmasi persennya persis.
+        if (msg.type === 'mic_stats') {
+          // Statistik mic dari aplikasi (tanpa isi suara): bukti suara
+          // Chandra masuk/tidak selagi musik berputar.
+          const num = (v) => (isFinite(Number(v)) ? Number(v) : 0);
+          const word = (v) => String(v || '').replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 40);
+          console.log(`[mic] rmsMax=${num(msg.rmsMax)} rmsAvg=${num(msg.rmsAvg)} chunks=${num(msg.chunks)} sinceChunkMs=${num(msg.sinceChunkMs)} track=${word(msg.track)} muted=${msg.muted === true} enabled=${msg.enabled === true} ctx=${word(msg.ctx)} music=${msg.music === true}` +
+            (msg.event ? ` event=${word(msg.event)}` : ''));
+          return;
+        }
         if (msg.type === 'music_state') {
           ws._musicPlaying = Boolean(msg.playing);
           ws._musicQueue = Boolean(msg.queue);
@@ -4769,7 +4778,20 @@ wss.on('connection', (ws, req) => {
               const buf = Buffer.from(msg.data, 'base64');
               let sum = 0; const n = Math.floor(buf.length / 2);
               for (let i = 0; i < n; i += 4) { const v = buf.readInt16LE(i * 2) / 32768; sum += v * v; }
-              if (n && Math.sqrt(sum / Math.ceil(n / 4)) > 0.015) L.lastActivityAt = Date.now();
+              const chunkRms = n ? Math.sqrt(sum / Math.ceil(n / 4)) : 0;
+              if (chunkRms > 0.015) L.lastActivityAt = Date.now();
+              // Selagi musik: catat level PCM yang BENAR-BENAR sampai
+              // server tiap 15 dtk (tanpa isi) — membedakan suara tidak
+              // masuk dari HP vs masuk tapi diam/lirik saja.
+              if (ws._musicPlaying) {
+                const st = ws._micSrv || (ws._micSrv = { max: 0, sum: 0, n: 0, chunks: 0, lastLogAt: Date.now() });
+                if (chunkRms > st.max) st.max = chunkRms;
+                st.sum += chunkRms; st.n++; st.chunks++;
+                if (Date.now() - st.lastLogAt >= 15000) {
+                  console.log(`[mic-server] musik rmsMax=${st.max.toFixed(4)} rmsAvg=${(st.n ? st.sum / st.n : 0).toFixed(4)} chunks=${st.chunks}`);
+                  st.max = 0; st.sum = 0; st.n = 0; st.chunks = 0; st.lastLogAt = Date.now();
+                }
+              }
             } catch (_) {}
             const d = msg.data;
             if (d.length > 0 && d.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(d)) {
