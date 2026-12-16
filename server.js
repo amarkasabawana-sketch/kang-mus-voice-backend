@@ -2506,6 +2506,11 @@ async function executeDeviceTool(name, args, ctx) {
       const action = String(a.action || '').toLowerCase();
       if (!['pause', 'resume', 'stop', 'next'].includes(action)) return 'Kontrol musik tidak dijalankan karena aksinya tidak dikenal. Katakan terus terang.';
       send({ type: 'music_control', action });
+      // Musik berhenti (alat model): state gerbang lirik direset SEKETIKA
+      // di server, tidak menunggu laporan aplikasi — ucapan Chandra
+      // berikutnya tidak boleh dibuang sebagai lirik/gema (keluhan
+      // 2026-12-17: sesudah berhenti musik Nadia diam tidak merespon).
+      if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; }
       const label = { pause: 'dijeda', resume: 'dilanjutkan', stop: 'dihentikan', next: 'diganti lagu berikutnya' }[action];
       return done(`Musik di aplikasi sudah ${label}. Akui sangat singkat dan hangat.`);
     }
@@ -3183,8 +3188,11 @@ function handleMusicControlCommand(ws, text) {
   if (m[2] && !/musik|lagu|putar lagi/i.test(t)) return false;
   if (m[1] && !/musik|lagu|jeda|pause/i.test(t)) return false;
   const action = m[1] ? 'pause' : m[2] ? 'resume' : m[3] ? 'stop' : 'next';
-  if (action === 'stop' && !/musik|lagu/i.test(t)) return false;
+  // "Berhenti." polos SELAGI musik jalan = berhenti musik, bukan tidur
+  // (log 2026-12-17 05:57: dieksekusi control_music DAN tidur sekaligus).
+  if (action === 'stop' && !/musik|lagu/i.test(t) && !ws._musicPlaying) return false;
   ws.send(JSON.stringify({ type: 'music_control', action }));
+  if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
   console.log('[musik] Kontrol:', action);
   return true;
@@ -4183,7 +4191,11 @@ function liveFinalizeTurn(ws) {
   }
   let embeddedCmd = null;
   if (userText) {
-    if (isStopCommand(userText)) {
+    // Berhenti/stop selagi musik jalan, atau alat perangkat (control_music)
+    // sudah dieksekusi giliran ini, BUKAN perintah tidur: hanya musik yang
+    // berhenti, sesi Live tetap hidup mendengarkan (log 2026-12-17 05:57).
+    const deviceUsedThisTurn = Boolean(L.deviceContext && L.deviceContext.deviceUsed);
+    if (isStopCommand(userText) && !ws._musicPlaying && !deviceUsedThisTurn) {
       ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
       ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
       console.log('[live] Perintah berhenti (Live):', userText.slice(0, 40));
@@ -4199,7 +4211,7 @@ function liveFinalizeTurn(ws) {
     }
     // Musik langsung + kontrol musik: sesi Live TETAP hidup (pemutar di
     // aplikasi). Lewati bila alat model sudah menjalankannya giliran ini.
-    const deviceAlreadyUsed = Boolean(L.deviceContext && L.deviceContext.deviceUsed);
+    const deviceAlreadyUsed = deviceUsedThisTurn;
     // Perintah tertanam di transkrip bercampur lirik (musik jalan):
     // regex terjangkar gagal pada "[lirik] Nadia jeda musiknya", jadi
     // coba juga frasa perintah yang diekstrak dari tengah giliran —
@@ -4257,7 +4269,11 @@ function liveFinalizeTurn(ws) {
   // teks (alat kamera/catatan/jadwal/musik tetap bisa dipanggil
   // model). Sekali per giliran; giliran suntikan ditandai supaya
   // tidak berputar. Lirik murni tanpa nama Nadia tidak memicu ini.
-  if (diamTurn && userText && !L.reaskedDiamTurn && (ws._musicPlaying || embeddedCmd)) {
+  // Juga sesudah musik BERHENTI (manual/perintah): model kadang masih
+  // menjawab [DIAM] karena konteks musik, ucapan Chandra berikutnya
+  // tidak boleh hilang (keluhan 2026-12-17). extractAddressedSpeech
+  // yang menjaga: hanya ucapan jelas ditujukan ke Nadia yang diselamatkan.
+  if (diamTurn && userText && !L.reaskedDiamTurn) {
     const addressed = extractAddressedSpeech(userText);
     if (addressed && L.session && L.active && !L.closedByUser) {
       L.reaskedDiamTurn = true;
@@ -5193,9 +5209,17 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'music_state') {
           ws._musicPlaying = Boolean(msg.playing);
           ws._musicQueue = Boolean(msg.queue);
-          // Gerbang lirik tetap aktif sebentar setelah musik jeda
-          // (diredam saat Nadia bicara) supaya gema tidak lolos.
-          if (msg.playing) ws._musicPlayingUntil = Date.now() + 15000;
+          if (msg.stopped) {
+            // Musik DITUTUP (manual di aplikasi / perintah berhenti):
+            // gerbang lirik direset seketika, TANPA ekor 8 detik —
+            // ucapan Chandra berikutnya harus didengar, bukan dibuang
+            // sebagai lirik (keluhan 2026-12-17).
+            ws._musicPlaying = false;
+            ws._musicPlayingUntil = 0;
+            ws._musicQueue = false;
+          } else if (msg.playing) ws._musicPlayingUntil = Date.now() + 15000;
+          // Jeda sesaat (bukan tutup): gerbang tetap aktif sebentar
+          // supaya gema tidak lolos.
           else if (ws._musicPlayingUntil) ws._musicPlayingUntil = Math.max(ws._musicPlayingUntil, Date.now() + 8000);
           return;
         }
@@ -5374,7 +5398,7 @@ wss.on('connection', (ws, req) => {
         }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           const text = msg.text.trim();
-          if (isStopCommand(text)) {
+          if (isStopCommand(text) && !ws._musicPlaying) {
             ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
             ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
             console.log('[tidur] Perintah berhenti:', text.slice(0, 40));
@@ -5435,7 +5459,7 @@ wss.on('connection', (ws, req) => {
         return;
       }
       ws.send(JSON.stringify({ type: 'transcript', text }));
-      if (isStopCommand(text)) {
+      if (isStopCommand(text) && !ws._musicPlaying) {
         ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
         console.log('[tidur] Perintah berhenti (suara):', text.slice(0, 40));
