@@ -4584,26 +4584,19 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
 }
 
 function startLiveSession(ws, claim) {
-  // Tab lain (client-id sama, tab-id beda) yang soketnya masih terbuka
-  // sedang memegang sesi Live: jangan rebut diam-diam — dua tab yang
-  // saling merebut membuat keduanya "menyambungkan terus". Tab ini
-  // siaga (live_elsewhere) sampai pemiliknya putus, atau sampai tab
-  // ini benar-benar dipakai lagi (claim dari foreground/ketukan saklar).
+  // Satu sambungan saja per client-id: soket lama yang masih memegang
+  // sesi (duplikat/siaga yang lolos) ditutup 4001 dan sesi dipindah
+  // utuh ke soket ini — terbaru menang, tab lama berhenti menyambung
+  // ulang (4001), jadi tidak saling merebut dan topik tidak hilang.
   const held = ws._clientId ? liveSessionsByClient.get(ws._clientId) : null;
   if (held && !held.closedByUser && held.ownerWs && held.ownerWs !== ws &&
-      held.ownerWs.readyState === 1 && held.ownerWs._tabId !== ws._tabId) {
-    if (!claim) {
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'live_elsewhere' }));
-      console.log('[live] Tab lain memegang sesi Live — tab ini siaga, tidak merebut');
-      return;
-    }
+      held.ownerWs.readyState === 1) {
     const oldOwner = held.ownerWs;
-    oldOwner._live = null;
-    if (oldOwner.readyState === 1) {
-      try { oldOwner.send(JSON.stringify({ type: 'live_elsewhere' })); } catch (_) {}
-    }
+    if (oldOwner._live === held) oldOwner._live = null;
     ws._live = held;
-    console.log('[live] Sesi Live diambil alih tab foreground (claim)');
+    held.ownerWs = ws;
+    console.log(`[live] Sesi Live dipindah ke sambungan terbaru${claim ? ' (claim)' : ''} — soket lama ditutup 4001, satu sambungan saja`);
+    try { oldOwner.close(4001, 'digantikan sambungan terbaru'); } catch (_) {}
   }
   const L = ws._live;
   if (L && !L.closedByUser) {
@@ -4929,51 +4922,39 @@ wss.on('connection', (ws, req) => {
     ws._appVer = parseInt(q.get('v') || '0', 10) || 0;
     if (/^[A-Za-z0-9-]{8,64}$/.test(tab)) ws._tabId = tab;
   } catch (_) {}
+  // SATU sambungan hidup per client-id (perbaikan 2026-12-16 malam,
+  // menyambung perbaikan sebelumnya): sesi Live tetap ditahan 60 dtk
+  // untuk reattach (topik tidak hilang) dan tab tidak saling merebut
+  // (4001 = aplikasi berhenti menyambung ulang), TAPI sambungan
+  // duplikat/siaga tidak lagi dibiarkan hidup bersamaan — itu yang
+  // terlihat dobel di log dan putus bersamaan tiap ~1 menit.
+  // Sambungan TERBARU menang: sesi Live dipindah utuh ke soket baru,
+  // soket lama client-id sama (tab sama maupun beda) ditutup 4001.
   if (ws._clientId) {
     const existing = liveSessionsByClient.get(ws._clientId);
     if (existing && !existing.closedByUser) {
       const oldOwner = existing.ownerWs;
-      const oldOpen = Boolean(oldOwner && oldOwner !== ws && oldOwner.readyState === 1);
-      if (oldOpen && oldOwner._tabId !== ws._tabId && (ws._appVer || 0) > (oldOwner._appVer || 0)) {
-        // Tab versi aplikasi LEBIH BARU menang atas tab versi lama yang
-        // masih terbuka (tab lama tidak boleh menahan/merebut Live dan
-        // memicu putus-sambung): tab lama ditutup 4001 -> siaga diam.
-        console.log('[live] Tab versi baru mengambil alih dari tab versi lama');
-        if (oldOwner._live === existing) oldOwner._live = null;
-        existing.ownerWs = ws;
-        existing.detachedAt = 0;
-        if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
-        if (existing.deviceContext) existing.deviceContext.ws = ws;
-        ws._live = existing;
-        try { oldOwner.close(4001, 'digantikan versi aplikasi baru'); } catch (_) {}
-      } else if (oldOpen && oldOwner._tabId !== ws._tabId) {
-        // Tab lain masih terbuka dan memegang Live: JANGAN rebut di
-        // sini. Soket tab ini tetap tersambung (catatan/jadwal/dll
-        // jalan), Live-nya siaga lewat live_elsewhere saat live_start.
-        console.log('[live] Tab lain masih terbuka — sesi Live tidak direbut saat connect');
-        ws._liveStandby = true;
-      } else {
-        if (oldOwner && oldOwner !== ws && oldOwner._live === existing) oldOwner._live = null; // soket lama tidak boleh membersihkan sesi ini
-        existing.ownerWs = ws;
-        existing.detachedAt = 0;
-        if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
-        if (existing.deviceContext) existing.deviceContext.ws = ws;
-        ws._live = existing;
-        console.log('[live] WS baru memasang lagi sesi Live yang ditahan (reattach)');
-        // Duplikat soket tab yang sama (refresh balapan / tab diduplikat):
-        // soket lama ditutup kode 4001 supaya halamannya berhenti
-        // menyambung ulang dan tidak ikut loop.
-        if (oldOpen && oldOwner._tabId === ws._tabId) {
-          try { oldOwner.close(4001, 'digantikan tab yang sama'); } catch (_) {}
-        }
-      }
+      if (oldOwner && oldOwner !== ws && oldOwner._live === existing) oldOwner._live = null; // soket lama tidak boleh membersihkan sesi ini
+      existing.ownerWs = ws;
+      existing.detachedAt = 0;
+      if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
+      if (existing.deviceContext) existing.deviceContext.ws = ws;
+      ws._live = existing;
+      console.log('[live] WS baru memasang lagi sesi Live yang ditahan (reattach)');
+    }
+    for (const other of wss.clients) {
+      if (other === ws || other._clientId !== ws._clientId) continue;
+      if (other.readyState !== 0 && other.readyState !== 1) continue;
+      if (existing && other._live === existing) other._live = null;
+      console.log(`[ws] Duplikat ditutup 4001 — cid=${String(ws._clientId).slice(0, 12)} tabLama=${String(other._tabId || '-').slice(0, 12)} tabBaru=${String(ws._tabId || '-').slice(0, 12)} (satu sambungan saja, terbaru menang)`);
+      try { other.close(4001, 'digantikan sambungan terbaru'); } catch (_) {}
     }
   }
   reconnectStats.wsConnections++;
   ws._connectedAt = Date.now();
   ws._lastPongAt = Date.now();
   ws.on('pong', () => { ws._lastPongAt = Date.now(); });
-  console.log(`[ws] Koneksi aplikasi #${reconnectStats.wsConnections} (putus sebelumnya: ${reconnectStats.wsDrops})`);
+  console.log(`[ws] Koneksi aplikasi #${reconnectStats.wsConnections} cid=${String(ws._clientId || '-').slice(0, 12)} tab=${String(ws._tabId || '-').slice(0, 12)} (putus sebelumnya: ${reconnectStats.wsDrops})`);
   const history = sharedHistory; // histori bersama antar koneksi, dimuat dari disk saat startup; max 10 turn terakhir
   // Titik terakhir tetap tersedia walau WS baru (reconnect / restart Live):
   // pasang ke koneksi ini dengan umur aslinya.
@@ -4982,7 +4963,6 @@ wss.on('connection', (ws, req) => {
     ws._locAt = lastKnownLocation.at;
   }
   ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
-  if (ws._liveStandby) ws.send(JSON.stringify({ type: 'live_elsewhere' }));
   syncNotesSchedule(ws);
   setTimeout(() => checkDueReminders(), 800); // pengingat terlewat saat aplikasi tertutup
 
@@ -5279,7 +5259,7 @@ wss.on('connection', (ws, req) => {
   ws.on('close', (code) => {
     reconnectStats.wsDrops++;
     reconnectStats.lastWsCloseCode = code || null;
-    console.log(`[ws] Koneksi aplikasi putus (kode ${code || '-'}, durasi ${Math.round((Date.now() - (ws._connectedAt || Date.now())) / 1000)} dtk, total putus ${reconnectStats.wsDrops})`);
+    console.log(`[ws] Koneksi aplikasi putus (kode ${code || '-'}, cid=${String(ws._clientId || '-').slice(0, 12)} tab=${String(ws._tabId || '-').slice(0, 12)}, durasi ${Math.round((Date.now() - (ws._connectedAt || Date.now())) / 1000)} dtk, total putus ${reconnectStats.wsDrops})`);
     if (ws._live) {
       const L = ws._live;
       if (ws._clientId && !L.closedByUser) {
