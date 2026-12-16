@@ -4338,7 +4338,15 @@ function handleLiveMessage(ws, msg) {
     // Interupsi dari lirik/gema suara sendiri: JANGAN flush playback
     // Nadia (dia berhenti bicara terus itu keluhannya) — finalisasi
     // diam-diam, antrean suara di aplikasi tetap jalan.
-    const echoInterrupt = liveGateActive(ws, L) && !isAddressedToNadia(L.userText);
+    // Barge-in (Chandra 2026-12-16: "tidak bisa dipotong, nyerocos
+    // terus"): interupsi dari Google = Chandra bicara, WAJIB flush.
+    // Dulu liveGateActive (audio model <6 dtk = selagi Nadia bicara)
+    // + transkrip belum/tidak kata-kunci membuat SEMUA potongan
+    // dibuang sebagai "gema". Sekarang hanya interupsi yang TERBUKTI
+    // gema suara Nadia sendiri, atau lirik terbukti selagi musik,
+    // yang tidak flush. Transkrip kosong/telat = potongan Chandra.
+    const echoInterrupt = isEchoOfNadia(L, L.userText) ||
+      (musicPlayingNow(ws) && (L.userText || '').trim() && !isAddressedToNadia(L.userText, ws));
     if (echoInterrupt) {
       console.log('[gate] Interupsi lirik/gema diabaikan — playback Nadia tidak di-flush');
       liveFinalizeTurn(ws);
