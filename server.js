@@ -114,7 +114,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
-  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik.',
+  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic wireless dekat mulutnya, jadi suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya.',
   'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
   'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
@@ -3609,6 +3609,49 @@ function liveResumptionHandleIsFresh() {
 // 2026-12-12). Musik, rekam suara/video, dan berhenti tetap menutup sesi
 // supaya aplikasi kembali ke kontrol turn-based. Perintah berhenti TIDAK
 // masuk histori, sama seperti jalur turn-based.
+// Sinyal hidup sesi Live ke aplikasi: transkrip masuk (termasuk lirik /
+// giliran [DIAM]), transkrip/audio model, tool call, dan turnComplete
+// semuanya membuktikan sesi Google masih hidup walau Nadia diam.
+// Tanpa sinyal ini watchdog aplikasi mengira sesi mati setiap kali
+// model diam (mis. [DIAM] untuk lirik saat musik jalan) lalu me-restart
+// sesi berulang-ulang, dan perintah Chandra jatuh ke celah restart
+// (kasus 2026-12-16 11:47-11:53: restart 11:48:56, 11:50:21, 11:53:13).
+// Dithrottle maks 1x/1,5 dtk supaya tidak membanjiri WS.
+function sendLiveAlive(ws, L, force) {
+  const now = Date.now();
+  L.lastServerActivityAt = now;
+  if (!force && L.lastAliveSentAt && now - L.lastAliveSentAt < 1500) return;
+  L.lastAliveSentAt = now;
+  if (ws.readyState === 1) {
+    try { ws.send(JSON.stringify({ type: 'live_alive' })); } catch (_) {}
+  }
+}
+
+// Perintah yang tertanam di transkrip bercampur lirik: saat musik jalan
+// transkrip masuk sering berbunyi "[lirik...] Nadia jeda musiknya
+// [lirik...]" sehingga regex perintah terjangkar penuh gagal dan model
+// menjawab [DIAM] — perintah Chandra hilang. Cari frasa perintah yang
+// spesifik (volume/musik) di mana pun dalam giliran; frasanya cukup khas
+// sehingga lirik biasa tidak memicunya. Hanya volume + kontrol musik
+// (aman & bisa dibatalkan), bukan berhenti tidur/kamera/rekam.
+const EMBEDDED_COMMAND_RES = [
+  /(?:nadia|nadya|dia)?[\s,]*(?:tolong\s+)?(?:kecilkan|perkecil|pelankan|kurangi|turunkan|rendahkan|besarkan|perbesar|keraskan|naikkan|tingkatkan)\s+(?:volume|suara)(?:nya|mu)?/i,
+  /(?:volume|suara)(?:nya|mu)?\s+(?:ke\s+|jadi\s+|di\s+)?(?:\d{1,3}|maksimal|maksimum|penuh|normal|setengah)(?:\s*persen)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:jeda|pause|tunda)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:berhenti|stop|matikan|hentikan)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:lanjutkan|putar lagi)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:lagu berikutnya|ganti lagu|next lagu)/i,
+];
+function extractEmbeddedLiveCommand(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  for (const re of EMBEDDED_COMMAND_RES) {
+    const m = re.exec(t);
+    if (m) return m[0].trim();
+  }
+  return null;
+}
+
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
@@ -3626,6 +3669,7 @@ function liveFinalizeTurn(ws) {
   L.diamFlushed = false;
   L.heldTokens = '';
   L.heldAudio = [];
+  sendLiveAlive(ws, L, true); // giliran selesai (termasuk [DIAM]) = sesi hidup
   if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
   else if (heldAudio.length) {
     for (const data of heldAudio) ws.send(JSON.stringify({ type: 'live_audio', base64: data }));
@@ -3668,24 +3712,32 @@ function liveFinalizeTurn(ws) {
     // Musik langsung + kontrol musik: sesi Live TETAP hidup (pemutar di
     // aplikasi). Lewati bila alat model sudah menjalankannya giliran ini.
     const deviceAlreadyUsed = Boolean(L.deviceContext && L.deviceContext.deviceUsed);
+    // Perintah tertanam di transkrip bercampur lirik (musik jalan):
+    // regex terjangkar gagal pada "[lirik] Nadia jeda musiknya", jadi
+    // coba juga frasa perintah yang diekstrak dari tengah giliran —
+    // termasuk saat model menjawab [DIAM] untuk giliran itu.
+    const embeddedCmd = deviceAlreadyUsed ? null : extractEmbeddedLiveCommand(userText);
+    // Balon/histori cukup perintahnya saja, bukan lirik yang ikut tertranskrip.
+    const shownCmdText = embeddedCmd || userText;
     // Volume: slider bergerak, sesi Live tetap hidup, pengakuan Kore
     // sudah terdengar; balon persen dikirim aplikasi dari pesan set_volume.
-    if (!deviceAlreadyUsed && handleVolumeCommand(ws, userText, { live: true }) !== false) {
-      console.log('[live] Perintah volume di Live, sesi tetap hidup:', userText.slice(0, 40));
-      sharedHistory.push({ role: 'user', content: userText });
+    if (!deviceAlreadyUsed && (handleVolumeCommand(ws, userText, { live: true }) ||
+        (embeddedCmd && handleVolumeCommand(ws, embeddedCmd, { live: true })))) {
+      console.log('[live] Perintah volume di Live, sesi tetap hidup:', shownCmdText.slice(0, 40));
+      sharedHistory.push({ role: 'user', content: shownCmdText });
       if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
       saveHistory(sharedHistory);
-      ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+      ws.send(JSON.stringify({ type: 'transcript', text: shownCmdText }));
       L.deviceContext = null;
       ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
       return;
     }
-    if (!deviceAlreadyUsed && (handleMusicControlCommand(ws, userText) || handleMusicCommand(ws, userText))) {
-      console.log('[live] Perintah musik di Live, sesi tetap hidup:', userText.slice(0, 40));
-      if (userText) sharedHistory.push({ role: 'user', content: userText });
+    if (!deviceAlreadyUsed && (handleMusicControlCommand(ws, userText) || (embeddedCmd && handleMusicControlCommand(ws, embeddedCmd)) || handleMusicCommand(ws, userText))) {
+      console.log('[live] Perintah musik di Live, sesi tetap hidup:', shownCmdText.slice(0, 40));
+      if (shownCmdText) sharedHistory.push({ role: 'user', content: shownCmdText });
       if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
       saveHistory(sharedHistory);
-      ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+      ws.send(JSON.stringify({ type: 'transcript', text: shownCmdText }));
       L.deviceContext = null;
       ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
       return;
@@ -3833,6 +3885,7 @@ function handleLiveMessage(ws, msg) {
   }
   if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
     L.lastActivityAt = Date.now();
+    sendLiveAlive(ws, L); // tool call = sesi hidup, watchdog jangan restart
     // Alat dijalankan lewat runToolCall yang sama dengan jalur lama
     // (Tavily/cuaca/maps); hasilnya dikirim balik sebagai FunctionResponse.
     // Live TIDAK menangani hasil tool otomatis — wajib manual (dokumen
@@ -3890,7 +3943,12 @@ function handleLiveMessage(ws, msg) {
   }
   const sc = msg.serverContent;
   if (!sc) return;
-  if (sc.interrupted || sc.modelTurn || sc.inputTranscription || sc.outputTranscription || sc.turnComplete) L.lastActivityAt = Date.now();
+  if (sc.interrupted || sc.modelTurn || sc.inputTranscription || sc.outputTranscription || sc.turnComplete) {
+    L.lastActivityAt = Date.now();
+    // Transkrip masuk (suara Chandra / lirik), audio model, interupsi,
+    // dan turnComplete [DIAM] semuanya tanda sesi hidup untuk watchdog.
+    sendLiveAlive(ws, L);
+  }
   if (sc.interrupted) {
     // Pengguna memotong Nadia: buang audio yang belum diputar di aplikasi,
     // finalisasi giliran dengan transkrip parsial yang sudah terdengar.
@@ -4595,7 +4653,20 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'live_stop') { stopLiveSession(ws, 'user'); return; }
         // live_restart: watchdog aplikasi mendeteksi sesi diam — restart
         // sesi di tempat (tanpa live_closed), aplikasi tetap di Mode Live.
-        if (msg.type === 'live_restart') { restartLiveSession(ws, 'watchdog aplikasi'); return; }
+        if (msg.type === 'live_restart') {
+          // Penjaga anti-loop: bila sesi Live baru saja menunjukkan
+          // aktivitas server (transkrip/tool/giliran [DIAM] <45 dtk),
+          // sesi TIDAK mati — watchdog aplikasi hanya tidak melihat
+          // respons model. Jangan restart; kirim sinyal hidup saja.
+          const Lr = ws._live;
+          if (Lr && Lr.active && Lr.lastServerActivityAt && Date.now() - Lr.lastServerActivityAt < 45000) {
+            console.log('[live] live_restart diabaikan — sesi baru saja aktif (watchdog terlalu dini)');
+            sendLiveAlive(ws, Lr, true);
+            return;
+          }
+          restartLiveSession(ws, 'watchdog aplikasi');
+          return;
+        }
         if (msg.type === 'live_audio' && typeof msg.data === 'string') {
           const L = ws._live;
           // Sesi sedang diganti/disambung ulang: buffer audio mic
