@@ -3988,7 +3988,28 @@ async function liveConnect(ws, L, retriedWithoutHandle = false) {
   }
 }
 
-function startLiveSession(ws) {
+function startLiveSession(ws, claim) {
+  // Tab lain (client-id sama, tab-id beda) yang soketnya masih terbuka
+  // sedang memegang sesi Live: jangan rebut diam-diam — dua tab yang
+  // saling merebut membuat keduanya "menyambungkan terus". Tab ini
+  // siaga (live_elsewhere) sampai pemiliknya putus, atau sampai tab
+  // ini benar-benar dipakai lagi (claim dari foreground/ketukan saklar).
+  const held = ws._clientId ? liveSessionsByClient.get(ws._clientId) : null;
+  if (held && !held.closedByUser && held.ownerWs && held.ownerWs !== ws &&
+      held.ownerWs.readyState === 1 && held.ownerWs._tabId !== ws._tabId) {
+    if (!claim) {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'live_elsewhere' }));
+      console.log('[live] Tab lain memegang sesi Live — tab ini siaga, tidak merebut');
+      return;
+    }
+    const oldOwner = held.ownerWs;
+    oldOwner._live = null;
+    if (oldOwner.readyState === 1) {
+      try { oldOwner.send(JSON.stringify({ type: 'live_elsewhere' })); } catch (_) {}
+    }
+    ws._live = held;
+    console.log('[live] Sesi Live diambil alih tab foreground (claim)');
+  }
   const L = ws._live;
   if (L && !L.closedByUser) {
     // Sesi hasil reattach / sudah ada: pasang pemilik baru, dan bila
@@ -4283,14 +4304,18 @@ async function googleIdTTS(text) {
 // Heartbeat WS server<->aplikasi: tanpa ini soket idle (mode bangun/
 // diam, jaringan HP/NAT/proxy) putus diam-diam dan aplikasi baru tahu
 // saat kirim berikutnya gagal — terasa "sering menyambung ulang".
-// Server ping tiap 25 detik; soket yang tidak pong >75 detik dianggap
-// mati dan diterminasi supaya aplikasi menyambung ulang bersih.
-// Aplikasi juga ping JSON tiap 20 detik (server balas pong di handler).
+// Server ping tiap 25 detik. Toleransi pong SENGAJA longgar (5 menit):
+// timer aplikasi di HP background/layar mati dibekukan browser, jadi
+// ping JSON bisa telat >75 detik padahal soket sehat — toleransi 75
+// detik dulu menerminasi soket sehat (kode 1006) dan memicu loop
+// "menyambungkan terus". Aplikasi juga ping JSON tiap 20 detik
+// (server balas pong di handler, _lastPongAt ikut diperbarui).
 const WS_HEARTBEAT_MS = parseInt(process.env.NADIA_WS_HEARTBEAT_MS || '25000', 10) || 25000;
+const WS_PONG_TIMEOUT_MS = parseInt(process.env.NADIA_WS_PONG_TIMEOUT_MS || '300000', 10) || 300000;
 const wsHeartbeatTimer = setInterval(() => {
   for (const client of wss.clients) {
-    if (client._lastPongAt && Date.now() - client._lastPongAt > WS_HEARTBEAT_MS * 3) {
-      console.log('[ws] Soket tidak pong >' + Math.round(WS_HEARTBEAT_MS * 3 / 1000) + ' dtk — diterminasi (sambung ulang bersih)');
+    if (client._lastPongAt && Date.now() - client._lastPongAt > WS_PONG_TIMEOUT_MS) {
+      console.log('[ws] Soket tidak pong >' + Math.round(WS_PONG_TIMEOUT_MS / 1000) + ' dtk — diterminasi (sambung ulang bersih)');
       try { client.terminate(); } catch (_) {}
       continue;
     }
@@ -4301,20 +4326,38 @@ if (wsHeartbeatTimer.unref) wsHeartbeatTimer.unref();
 
 wss.on('connection', (ws, req) => {
   try {
-    const cid = new URL(req.url, 'http://localhost').searchParams.get('cid') || '';
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const cid = q.get('cid') || '';
     if (/^[A-Za-z0-9-]{8,64}$/.test(cid)) ws._clientId = cid;
+    const tab = q.get('tab') || '';
+    if (/^[A-Za-z0-9-]{8,64}$/.test(tab)) ws._tabId = tab;
   } catch (_) {}
   if (ws._clientId) {
     const existing = liveSessionsByClient.get(ws._clientId);
     if (existing && !existing.closedByUser) {
       const oldOwner = existing.ownerWs;
-      if (oldOwner && oldOwner !== ws && oldOwner._live === existing) oldOwner._live = null; // soket lama tidak boleh membersihkan sesi ini
-      existing.ownerWs = ws;
-      existing.detachedAt = 0;
-      if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
-      if (existing.deviceContext) existing.deviceContext.ws = ws;
-      ws._live = existing;
-      console.log('[live] WS baru memasang lagi sesi Live yang ditahan (reattach)');
+      const oldOpen = Boolean(oldOwner && oldOwner !== ws && oldOwner.readyState === 1);
+      if (oldOpen && oldOwner._tabId !== ws._tabId) {
+        // Tab lain masih terbuka dan memegang Live: JANGAN rebut di
+        // sini. Soket tab ini tetap tersambung (catatan/jadwal/dll
+        // jalan), Live-nya siaga lewat live_elsewhere saat live_start.
+        console.log('[live] Tab lain masih terbuka — sesi Live tidak direbut saat connect');
+        ws._liveStandby = true;
+      } else {
+        if (oldOwner && oldOwner !== ws && oldOwner._live === existing) oldOwner._live = null; // soket lama tidak boleh membersihkan sesi ini
+        existing.ownerWs = ws;
+        existing.detachedAt = 0;
+        if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
+        if (existing.deviceContext) existing.deviceContext.ws = ws;
+        ws._live = existing;
+        console.log('[live] WS baru memasang lagi sesi Live yang ditahan (reattach)');
+        // Duplikat soket tab yang sama (refresh balapan / tab diduplikat):
+        // soket lama ditutup kode 4001 supaya halamannya berhenti
+        // menyambung ulang dan tidak ikut loop.
+        if (oldOpen && oldOwner._tabId === ws._tabId) {
+          try { oldOwner.close(4001, 'digantikan tab yang sama'); } catch (_) {}
+        }
+      }
     }
   }
   reconnectStats.wsConnections++;
@@ -4330,6 +4373,7 @@ wss.on('connection', (ws, req) => {
     ws._locAt = lastKnownLocation.at;
   }
   ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
+  if (ws._liveStandby) ws.send(JSON.stringify({ type: 'live_elsewhere' }));
   syncNotesSchedule(ws);
   setTimeout(() => checkDueReminders(), 800); // pengingat terlewat saat aplikasi tertutup
 
@@ -4439,7 +4483,7 @@ wss.on('connection', (ws, req) => {
         // live_stop: tutup sesi. live_audio: PCM 16 kHz dari mic HP
         // (base64) diteruskan ke sesi Live. live_text: pesan ketik yang
         // dijawab lewat suara Live (bukan jalur turn-based).
-        if (msg.type === 'live_start') { startLiveSession(ws); return; }
+        if (msg.type === 'live_start') { startLiveSession(ws, msg.claim === true); return; }
         if (msg.type === 'live_stop') { stopLiveSession(ws, 'user'); return; }
         // live_restart: watchdog aplikasi mendeteksi sesi diam — restart
         // sesi di tempat (tanpa live_closed), aplikasi tetap di Mode Live.
