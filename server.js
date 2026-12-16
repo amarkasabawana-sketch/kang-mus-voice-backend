@@ -408,6 +408,34 @@ function couldBeDiamMarker(text) {
 function stripLeadingDiamMarker(text) {
   return String(text || '').replace(/^\s*\[diam\][.!…,:;]?\s+/i, '');
 }
+// Penanda juga bisa menempel di EKOR jawaban sungguhan (kasus tablet
+// 2026-12-16: "...mengobrol denganmu [DIAM]") — buang varian ekornya:
+// [DIAM]/[diam]. berulang, dan DIAM huruf besar telanjang di akhir
+// kalimat. Kata "diam" huruf kecil biasa ("Saya tetap diam.") BUKAN
+// penanda dan tidak disentuh.
+function stripTrailingDiamMarker(text) {
+  let t = String(text || '');
+  let prev;
+  do {
+    prev = t;
+    t = t.replace(/(?:\s*\[\s*diam\s*\][.!…,:;]*)+\s*$/i, '');
+    t = t.replace(/\s+DIAM[.!…,:;]*\s*$/, '');
+  } while (t !== prev);
+  return t.replace(/\s+$/, '');
+}
+function stripDiamMarkers(text) {
+  return stripTrailingDiamMarker(stripLeadingDiamMarker(text));
+}
+// Token streaming: tahan ekor yang masih bisa jadi penanda ekor
+// (mis. "... [DI" lalu "AM]") supaya tidak sempat tampil; ekor yang
+// terbukti bukan penanda dikirim bersama token berikutnya, dan balon
+// final selalu menimpa tampilan token.
+function splitDiamTail(text) {
+  const t = String(text || '');
+  const m = t.match(/(?:\s+\[\s*[dD][iI][aA][mM]\s*\][.!…,:;]*)*(?:\s+\[(?:[dD](?:[iI](?:[aA](?:[mM](?:\][.!…,:;]*)?)?)?)?)?|\s+(?:D(?:I(?:A(?:M[.!…,:;]*)?)?)?))$/);
+  if (!m) return [t, ''];
+  return [t.slice(0, t.length - m[0].length), m[0]];
+}
 function persistableHistory(history) {
   const dropDiam = new Set();
   history.forEach((m, i) => {
@@ -426,7 +454,7 @@ function persistableHistory(history) {
     }
     if (!m || m.role !== 'assistant' || typeof m.content !== 'string') return m;
     const ctx = [history[i - 1] && history[i - 1].content, history[i + 1] && history[i + 1].content].filter(Boolean).join(' ');
-    return { ...m, content: correctKnownNames(m.content, ctx) };
+    return { ...m, content: stripDiamMarkers(correctKnownNames(m.content, ctx)) };
   }).filter(isPersistable).slice(-HISTORY_MAX);
 }
 // Topik yang tidak lagi disimpan di memori Nadia (permintaan Chandra 2026-12-10):
@@ -3336,12 +3364,18 @@ async function runTurn(ws, history, userText, options) {
   // tidak pernah tampil/terdengar di aplikasi.
   let tokenBuffer = '';
   let tokensFlushed = false;
+  let diamTail = '';
+  const sendToken = (text) => {
+    const [send, hold] = splitDiamTail(diamTail + text);
+    diamTail = hold;
+    if (send) ws.send(JSON.stringify({ type: 'token', text: send }));
+  };
   const rawReply = await chatMaybeSearch(history, (tok) => {
-    if (tokensFlushed) { ws.send(JSON.stringify({ type: 'token', text: tok })); return; }
+    if (tokensFlushed) { sendToken(tok); return; }
     tokenBuffer += tok;
     if (!couldBeDiamMarker(tokenBuffer)) {
       tokensFlushed = true;
-      ws.send(JSON.stringify({ type: 'token', text: stripLeadingDiamMarker(tokenBuffer) }));
+      sendToken(stripLeadingDiamMarker(tokenBuffer));
       tokenBuffer = '';
     }
   }, image, toolCtx);
@@ -3350,12 +3384,10 @@ async function runTurn(ws, history, userText, options) {
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     return;
   }
-  if (!tokensFlushed && tokenBuffer) {
-    ws.send(JSON.stringify({ type: 'token', text: stripLeadingDiamMarker(tokenBuffer) }));
-  }
+  if (!tokensFlushed && tokenBuffer) sendToken(stripLeadingDiamMarker(tokenBuffer));
   // Balon final menimpa token streaming di aplikasi, jadi koreksi nama di
   // sini membersihkan tampilan, histori, dan teks yang dibacakan sekaligus.
-  const reply = correctKnownNames(stripLeadingDiamMarker(rawReply), userText);
+  const reply = stripDiamMarkers(correctKnownNames(rawReply, userText));
   history.push({ role: 'assistant', content: reply });
   if (history.length > 20) history.splice(0, history.length - 20);
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
@@ -3859,7 +3891,7 @@ function liveFinalizeTurn(ws) {
   let modelText = correctKnownNames((L.modelText || '').trim(), userText);
   const diamTurn = isDiamMarker(modelText);
   if (diamTurn) modelText = '';
-  else modelText = stripLeadingDiamMarker(modelText);
+  else modelText = stripDiamMarkers(modelText);
   const heldAudio = L.heldAudio || [];
   const hadActivity = L.speaking || userText || modelText;
   const gateDrop = !diamTurn && liveGateDrop(ws, L, userText, modelText);
@@ -3870,6 +3902,7 @@ function liveFinalizeTurn(ws) {
   L.diamFlushed = false;
   L.heldTokens = '';
   L.heldAudio = [];
+  L.diamTail = '';
   sendLiveAlive(ws, L, true); // giliran selesai (termasuk [DIAM]) = sesi hidup
   if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
   else if (gateDrop) { /* audio tertahan lirik/gema dibuang, tidak diputar */ }
@@ -4046,13 +4079,14 @@ function liveSavePartialTurn(ws) {
   if (!L) return;
   const userText = (L.userText || '').trim();
   learnPronunciationCorrection(userText);
-  const modelText = stripLeadingDiamMarker(correctKnownNames((L.modelText || '').trim(), userText));
+  const modelText = stripDiamMarkers(correctKnownNames((L.modelText || '').trim(), userText));
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
   L.diamFlushed = false;
   L.heldTokens = '';
   L.heldAudio = [];
+  L.diamTail = '';
   if (isDiamMarker(modelText)) return;
   if (!userText && !modelText) return;
   if (userText && isStopCommand(userText)) return;
@@ -4076,7 +4110,8 @@ function liveSavePartialTurn(ws) {
 function liveFlushHeld(ws, L) {
   if (L.diamFlushed) return;
   L.diamFlushed = true;
-  const t = stripLeadingDiamMarker(L.heldTokens || '');
+  const [t, tail] = splitDiamTail(stripLeadingDiamMarker(L.heldTokens || ''));
+  L.diamTail = tail;
   L.heldTokens = '';
   if (t) ws.send(JSON.stringify({ type: 'token', text: t }));
   const aud = L.heldAudio || [];
@@ -4089,7 +4124,12 @@ function liveFlushHeld(ws, L) {
 }
 function liveHoldModelText(ws, L, t) {
   L.modelText += t;
-  if (L.diamFlushed) { ws.send(JSON.stringify({ type: 'token', text: t })); return; }
+  if (L.diamFlushed) {
+    const [send, hold] = splitDiamTail((L.diamTail || '') + t);
+    L.diamTail = hold;
+    if (send) ws.send(JSON.stringify({ type: 'token', text: send }));
+    return;
+  }
   L.heldTokens = (L.heldTokens || '') + t;
   // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
   // sudah terbukti lirik/gema; selain itu mengalir segera.
@@ -4593,7 +4633,7 @@ function liveOnClose(ws, e) {
   clearLiveRolloverTimer(L);
   console.error(`[live] Sesi tertutup (kode ${closeCode})${closeReason ? ': ' + closeReason : ''}`);
   const pendingUserText = (L.userText || '').trim();
-  const pendingModelText = (L.modelText || '').trim();
+  const pendingModelText = stripDiamMarkers((L.modelText || '').trim());
   liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang saat putus
   clearLiveDeviceCloseTimer(L);
   L.active = false;
