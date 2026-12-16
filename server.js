@@ -2014,18 +2014,137 @@ function parseYouTubeSearchHtml(html) {
   }
   return out;
 }
-async function searchYouTubeVideos(query) {
+// Pencarian video berlapis, semua gratis tanpa key/login tambahan.
+// Dari IP datacenter (Blitz) halaman hasil YouTube sering mengembalikan
+// halaman consent/bot tanpa videoRenderer yang bisa dipungut (terbukti
+// live 2026-12-16: "putar dangdut koplo" jatuh ke tombol cadangan),
+// jadi berurutan dicoba: 1) YouTube langsung, 2) Tavily (kunci yang
+// sudah ada) khusus youtube.com/watch, 3) DuckDuckGo html/lite,
+// 4) instance publik Invidious/Piped. Tombol cadangan hanya bila
+// SEMUA sumber gagal. Sumber yang berhasil dicatat di log.
+const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+function youtubeIdFromUrl(url) {
+  const s = String(url || '');
+  const m = s.match(/(?:youtube\.com\/(?:watch\?[^#]*?\bv=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+function dedupeVideos(list) {
+  const out = []; const seen = new Set();
+  for (const v of list || []) {
+    if (!v || !YT_ID_RE.test(v.videoId || '') || seen.has(v.videoId)) continue;
+    seen.add(v.videoId);
+    out.push({ videoId: v.videoId, title: String(v.title || '').replace(/\s*-\s*YouTube\s*$/i, '').trim().slice(0, 160) });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+async function _musicFetch(url, opts, timeoutMs) {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 10000);
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try { return await fetch(url, { ...(opts || {}), signal: ctrl.signal }); }
+  finally { clearTimeout(t); }
+}
+async function searchVideosViaYouTube(query) {
   try {
-    const r = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(query) + '&hl=id', {
-      signal: ctrl.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36', 'Accept-Language': 'id-ID,id;q=0.9' },
-    });
-    clearTimeout(t);
+    const r = await _musicFetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(query) + '&hl=id&gl=ID', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+        // Cookie consent supaya tidak diarahkan ke halaman persetujuan.
+        'Cookie': 'SOCS=CAISHAgBEhJnd3NfMjAyNDAxMTgtMF9SQzIaAmVuIAEaBgiA_LyaBg; CONSENT=YES+cb.20240101-00-p0.id+FX+001; PREF=hl=id&gl=ID',
+      },
+    }, 7000);
     if (!r.ok) return [];
-    return parseYouTubeSearchHtml(await r.text());
-  } catch (_) { clearTimeout(t); return []; }
+    return dedupeVideos(parseYouTubeSearchHtml(await r.text()));
+  } catch (_) { return []; }
+}
+async function searchVideosViaTavily(query) {
+  if (!process.env.TAVILY_API_KEY) return [];
+  try {
+    const r = await _musicFetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + process.env.TAVILY_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'site:youtube.com/watch ' + query, max_results: 8, search_depth: 'basic', include_domains: ['youtube.com'] }),
+    }, 7000);
+    if (!r.ok) return [];
+    const j = await r.json();
+    return dedupeVideos((j.results || []).map((x) => ({ videoId: youtubeIdFromUrl(x.url), title: _cleanSnippet(x.title) })));
+  } catch (_) { return []; }
+}
+function parseDuckDuckGoMusicHtml(html) {
+  const out = [];
+  const s = String(html || '');
+  // Tautan hasil: href berisi uddg=<url youtube ter-encode> atau langsung
+  // youtube.com/watch; judul dari teks tautan (result__a di html,
+  // tautan biasa di lite).
+  const re = /<a[^>]+href="([^"]+)"[^>]*>([\s\S]{0,200}?)<\/a>/g;
+  let m;
+  while ((m = re.exec(s)) && out.length < 10) {
+    let href = m[1].replace(/&amp;/g, '&');
+    const uddg = href.match(/[?&]uddg=([^&]+)/);
+    if (uddg) { try { href = decodeURIComponent(uddg[1]); } catch (_) {} }
+    const id = youtubeIdFromUrl(href);
+    if (id) out.push({ videoId: id, title: _cleanSnippet(m[2]) });
+  }
+  return dedupeVideos(out);
+}
+async function searchVideosViaDuckDuckGo(query) {
+  const q = encodeURIComponent('site:youtube.com/watch ' + query);
+  const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', 'Accept-Language': 'id-ID,id;q=0.9' };
+  for (const url of ['https://html.duckduckgo.com/html/?q=' + q, 'https://lite.duckduckgo.com/lite/?q=' + q]) {
+    try {
+      const r = await _musicFetch(url, { headers }, 5000);
+      if (!r.ok) continue;
+      const videos = parseDuckDuckGoMusicHtml(await r.text());
+      if (videos.length) return videos;
+    } catch (_) {}
+  }
+  return [];
+}
+const INVIDIOUS_INSTANCES = ['https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://invidious.jing.rocks'];
+const PIPED_INSTANCES = ['https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://api.piped.yt'];
+async function searchVideosViaInstances(query) {
+  const q = encodeURIComponent(query);
+  const attempts = [];
+  for (const base of INVIDIOUS_INSTANCES) {
+    attempts.push((async () => {
+      const r = await _musicFetch(base + '/api/v1/search?q=' + q + '&type=video', { headers: { 'User-Agent': 'Nadia/1.0' } }, 4500);
+      if (!r.ok) return [];
+      const j = await r.json();
+      return dedupeVideos((Array.isArray(j) ? j : []).filter((x) => !x.type || x.type === 'video')
+        .map((x) => ({ videoId: x.videoId, title: x.title })));
+    })().catch(() => []));
+  }
+  for (const base of PIPED_INSTANCES) {
+    attempts.push((async () => {
+      const r = await _musicFetch(base + '/search?q=' + q + '&filter=videos', { headers: { 'User-Agent': 'Nadia/1.0' } }, 4500);
+      if (!r.ok) return [];
+      const j = await r.json();
+      return dedupeVideos(((j && j.items) || []).map((x) => ({ videoId: youtubeIdFromUrl(x.url), title: x.title })));
+    })().catch(() => []));
+  }
+  // Semua instance ditanya paralel (fail fast); hasil non-kosong pertama menang.
+  const results = await Promise.all(attempts);
+  return results.find((v) => v.length) || [];
+}
+async function searchYouTubeVideos(query) {
+  const sources = [
+    ['youtube', searchVideosViaYouTube],
+    ['tavily', searchVideosViaTavily],
+    ['duckduckgo', searchVideosViaDuckDuckGo],
+    ['invidious/piped', searchVideosViaInstances],
+  ];
+  for (const [name, fn] of sources) {
+    let videos = [];
+    try { videos = await fn(query); } catch (_) { videos = []; }
+    if (videos.length) {
+      console.log('[musik] Pencarian lagu via', name + ':', query, '->', videos.length, 'kandidat');
+      return videos;
+    }
+  }
+  console.log('[musik] Pencarian lagu gagal di semua sumber:', query);
+  return [];
 }
 // Kirim perintah putar langsung ke aplikasi; gagal cari = tombol lama.
 async function sendDirectMusic(ws, query, silent) {
