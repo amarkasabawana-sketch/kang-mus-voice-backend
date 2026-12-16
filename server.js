@@ -4138,6 +4138,20 @@ function isNearDuplicateReply(L, userText, modelText) {
   if (CAMERA_CLOSE_RE.test(u) || CAMERA_OPEN_RE.test(u)) return true;
   return false;
 }
+// Audio suara Nadia ke aplikasi: biner (0x02 + PCM16 24 kHz) bila
+// aplikasi membuktikan mendukungnya (?bin=1), selain itu JSON base64
+// seperti semula. PCM-nya persis sama, bungkusnya 25% lebih ringkas
+// (hemat data wifi Chandra 2026-12-17, kualitas Kore tidak berubah).
+function sendLiveAudioOut(ws, base64Data) {
+  if (ws._binaryAudio) {
+    const pcm = Buffer.from(base64Data, 'base64');
+    const frame = Buffer.allocUnsafe(pcm.length + 1);
+    frame[0] = 2; pcm.copy(frame, 1);
+    ws.send(frame);
+  } else {
+    ws.send(JSON.stringify({ type: 'live_audio', base64: base64Data }));
+  }
+}
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
@@ -4161,7 +4175,7 @@ function liveFinalizeTurn(ws) {
   if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
   else if (gateDrop) { /* audio tertahan lirik/gema dibuang, tidak diputar */ }
   else if (heldAudio.length) {
-    for (const data of heldAudio) ws.send(JSON.stringify({ type: 'live_audio', base64: data }));
+    for (const data of heldAudio) sendLiveAudioOut(ws, data);
   }
   // Alat perangkat penutup sesi (musik/rekam) sudah dieksekusi di giliran
   // ini: pengakuan lisan baru saja selesai (atau timeout pengaman) —
@@ -4395,7 +4409,7 @@ function liveFlushHeld(ws, L) {
     L.speaking = true;
     ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
   }
-  for (const data of aud) ws.send(JSON.stringify({ type: 'live_audio', base64: data }));
+  for (const data of aud) sendLiveAudioOut(ws, data);
 }
 function liveHoldModelText(ws, L, t) {
   L.modelText += t;
@@ -4566,7 +4580,7 @@ function handleLiveMessage(ws, msg) {
             L.speaking = true;
             ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
           }
-          ws.send(JSON.stringify({ type: 'live_audio', base64: part.inlineData.data }));
+          sendLiveAudioOut(ws, part.inlineData.data);
         }
       }
       if (typeof part.text === 'string' && part.text) {
@@ -5125,6 +5139,53 @@ const wsHeartbeatTimer = setInterval(() => {
 }, WS_HEARTBEAT_MS);
 if (wsHeartbeatTimer.unref) wsHeartbeatTimer.unref();
 
+// Satu chunk mic Live (PCM16 16 kHz) dari aplikasi, datang sebagai
+// biner 0x01+PCM (hemat data) atau JSON base64 (aplikasi lama).
+// Diam tidak lagi dikirim aplikasi (gerbang di HP, awalan 0,5 dtk +
+// ekor 1,5 dtk), jadi di sini tidak ada aliran hening untuk diteruskan;
+// sesi Live tetap sehat karena rollover diam server memang menghitung
+// aktivitas ucapan, bukan frame, dan ping aplikasi menjaga soket.
+function handleLiveAudioChunk(ws, buf) {
+  ws._lastAudioAt = Date.now();
+  const L = ws._live;
+  if (!L || !buf || !buf.length || buf.length > 75000) return;
+  const data = buf.toString('base64'); // SDK Gemini menerima base64
+  // Sesi sedang diganti/disambung ulang: buffer audio mic untuk
+  // diputar ke sesi baru — ucapan di jeda singkat tidak hilang.
+  if (!L.active && L.connecting && !L.closedByUser) {
+    L.audioBuffer = L.audioBuffer || [];
+    L.audioBuffer.push({ at: Date.now(), data });
+    if (L.audioBuffer.length > LIVE_AUDIO_BUFFER_MAX) L.audioBuffer.splice(0, L.audioBuffer.length - LIVE_AUDIO_BUFFER_MAX);
+    return;
+  }
+  if (!L.active || !L.session) return;
+  // Aktivitas bicara untuk rollover proaktif: RMS PCM16 chunk ini;
+  // hening tidak dihitung (Google menghitung aktivitas, bukan frame).
+  try {
+    let sum = 0; const n = Math.floor(buf.length / 2);
+    for (let i = 0; i < n; i += 4) { const v = buf.readInt16LE(i * 2) / 32768; sum += v * v; }
+    const chunkRms = n ? Math.sqrt(sum / Math.ceil(n / 4)) : 0;
+    if (chunkRms > 0.015) L.lastActivityAt = Date.now();
+    // Selagi musik: catat level PCM yang BENAR-BENAR sampai server
+    // tiap 15 dtk (tanpa isi) — membedakan suara tidak masuk dari HP
+    // vs masuk tapi diam/lirik saja.
+    if (ws._musicPlaying) {
+      const st = ws._micSrv || (ws._micSrv = { max: 0, sum: 0, n: 0, chunks: 0, lastLogAt: Date.now() });
+      if (chunkRms > st.max) st.max = chunkRms;
+      st.sum += chunkRms; st.n++; st.chunks++;
+      if (Date.now() - st.lastLogAt >= 15000) {
+        console.log(`[mic-server] musik rmsMax=${st.max.toFixed(4)} rmsAvg=${(st.n ? st.sum / st.n : 0).toFixed(4)} chunks=${st.chunks}`);
+        st.max = 0; st.sum = 0; st.n = 0; st.chunks = 0; st.lastLogAt = Date.now();
+      }
+    }
+  } catch (_) {}
+  try {
+    const r = L.session.sendRealtimeInput({ audio: { data, mimeType: 'audio/pcm;rate=16000' } });
+    if (r && typeof r.catch === 'function') r.catch(() => { noteLiveAudioSendFail(ws, L); });
+    else L.audioSendFails = 0; // kirim sinkron berhasil
+  } catch (_) { noteLiveAudioSendFail(ws, L); }
+}
+
 wss.on('connection', (ws, req) => {
   try {
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -5137,6 +5198,7 @@ wss.on('connection', (ws, req) => {
     // aplikasi dari user-agent WebView). Aplikasi lama tanpa penanda
     // tercatat web — log berikutnya membedakan dengan pasti.
     ws._platform = q.get('src') === 'apk' ? 'apk' : 'web';
+    ws._binaryAudio = q.get('bin') === '1'; // aplikasi mendukung audio biner
   } catch (_) {}
   // SATU sambungan hidup per client-id (perbaikan 2026-12-16 malam,
   // menyambung perbaikan sebelumnya): sesi Live tetap ditahan 60 dtk
@@ -5181,7 +5243,7 @@ wss.on('connection', (ws, req) => {
     ws._loc = { lat: lastKnownLocation.lat, lon: lastKnownLocation.lon, accuracy: lastKnownLocation.accuracy };
     ws._locAt = lastKnownLocation.at;
   }
-  ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
+  ws.send(JSON.stringify({ type: 'ready', model: activeChatModel, binAudio: true }));
   syncNotesSchedule(ws);
   setTimeout(() => checkDueReminders(), 800); // pengingat terlewat saat aplikasi tertutup
 
@@ -5345,48 +5407,8 @@ wss.on('connection', (ws, req) => {
           return;
         }
         if (msg.type === 'live_audio' && typeof msg.data === 'string') {
-          const L = ws._live;
-          // Sesi sedang diganti/disambung ulang: buffer audio mic
-          // (maks ~4 dtk) untuk diputar ke sesi baru — ucapan di jeda
-          // singkat tidak hilang dan reconnect terasa mulus.
-          if (L && !L.active && L.connecting && !L.closedByUser &&
-              msg.data.length > 0 && msg.data.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(msg.data)) {
-            L.audioBuffer = L.audioBuffer || [];
-            L.audioBuffer.push({ at: Date.now(), data: msg.data });
-            if (L.audioBuffer.length > LIVE_AUDIO_BUFFER_MAX) L.audioBuffer.splice(0, L.audioBuffer.length - LIVE_AUDIO_BUFFER_MAX);
-            return;
-          }
-          if (L && L.active && L.session) {
-            // Aktivitas bicara untuk rollover proaktif: RMS PCM16 chunk
-            // ini; hening tidak dihitung (Google menghitung aktivitas,
-            // bukan sekadar frame audio).
-            try {
-              const buf = Buffer.from(msg.data, 'base64');
-              let sum = 0; const n = Math.floor(buf.length / 2);
-              for (let i = 0; i < n; i += 4) { const v = buf.readInt16LE(i * 2) / 32768; sum += v * v; }
-              const chunkRms = n ? Math.sqrt(sum / Math.ceil(n / 4)) : 0;
-              if (chunkRms > 0.015) L.lastActivityAt = Date.now();
-              // Selagi musik: catat level PCM yang BENAR-BENAR sampai
-              // server tiap 15 dtk (tanpa isi) — membedakan suara tidak
-              // masuk dari HP vs masuk tapi diam/lirik saja.
-              if (ws._musicPlaying) {
-                const st = ws._micSrv || (ws._micSrv = { max: 0, sum: 0, n: 0, chunks: 0, lastLogAt: Date.now() });
-                if (chunkRms > st.max) st.max = chunkRms;
-                st.sum += chunkRms; st.n++; st.chunks++;
-                if (Date.now() - st.lastLogAt >= 15000) {
-                  console.log(`[mic-server] musik rmsMax=${st.max.toFixed(4)} rmsAvg=${(st.n ? st.sum / st.n : 0).toFixed(4)} chunks=${st.chunks}`);
-                  st.max = 0; st.sum = 0; st.n = 0; st.chunks = 0; st.lastLogAt = Date.now();
-                }
-              }
-            } catch (_) {}
-            const d = msg.data;
-            if (d.length > 0 && d.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(d)) {
-              try {
-                const r = L.session.sendRealtimeInput({ audio: { data: d, mimeType: 'audio/pcm;rate=16000' } });
-                if (r && typeof r.catch === 'function') r.catch(() => { noteLiveAudioSendFail(ws, L); });
-                else L.audioSendFails = 0; // kirim sinkron berhasil
-              } catch (_) { noteLiveAudioSendFail(ws, L); }
-            }
+          if (msg.data.length > 0 && msg.data.length <= 100000 && /^[A-Za-z0-9+/=]+$/.test(msg.data)) {
+            handleLiveAudioChunk(ws, Buffer.from(msg.data, 'base64'));
           }
           return;
         }
@@ -5438,6 +5460,11 @@ wss.on('connection', (ws, req) => {
           }
         }
       } catch (_) {}
+      return;
+    }
+    // Audio mic Live biner: byte pertama 0x01, sisanya PCM16 16 kHz.
+    if (Buffer.isBuffer(raw) && raw.length > 1 && raw[0] === 1) {
+      if (ws._liveWanted) handleLiveAudioChunk(ws, raw.subarray(1));
       return;
     }
     // Mode Live permanen: audio binary jalur lama (Whisper -> TTS
