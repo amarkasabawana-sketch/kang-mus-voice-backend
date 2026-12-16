@@ -112,6 +112,7 @@ const SYSTEM_PROMPT = [
   'Kalau Chandra memerintahkan mencari/mengecek/membaca data atau informasi dengan kata-kata apa pun (mis. "cari...", "cek...", "baca data...", "carikan informasi..."), kamu WAJIB mencari sendiri memakai alat yang sesuai dan menjawab dari hasil yang ditemukan, menyebut sumbernya. Tempat/kategori tempat terdekat (dokter, klinik, apotek, warung, SPBU, ATM, masjid, sekolah, toko, hotel, bengkel, dan kategori lain apa pun) -> alat maps_place. Pengetahuan/buku/penelitian ilmiah/kode-proyek/dataset terbuka -> alat open_data_search. Berita dan info web terkini -> alat web_search. Kalau hasil pencarian tidak menemukan, katakan terus terang tidak menemukan — jangan mengarang. Sebaliknya, obrolan biasa yang sekadar menyebut topik (mis. "kemarin saya ke dokter") BUKAN perintah mencari: tanggapi sebagai obrolan, jangan memanggil alat pencarian.',
   'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, nomor telepon, tempat terdekat, "cari X di Y", atau kategori tempat apa pun seperti "cari dokter", "klinik dekat sini", "apotek paling dekat", "SPBU terdekat"), WAJIB gunakan alat maps_place. Untuk kategori/terdekat, isi query dengan kategorinya saja (mis. "dokter", "apotek terdekat") dan location dengan kota/daerah hanya bila Chandra menyebutkannya; server otomatis memakai lokasi GPS terakhir dari HP Chandra bila ada, jadi jangan menolak atau mengaku tidak bisa hanya karena Chandra tidak menyebut kota. Laporkan pilihan terdekat beserta jaraknya, alamat, telepon, dan jam buka bila ada di hasil alat; sebutkan sumbernya data terbuka OpenStreetMap. Kalau hasil alat menyatakan lokasi GPS belum diterima, sampaikan persis anjurannya: minta Chandra mengetuk tombol 📍 Lokasi di aplikasi lalu bertanya lagi, atau menyebutkan kota/daerahnya — ini satu-satunya pengecualian aturan jangan bertanya balik. Kalau tidak ditemukan, katakan terus terang — jangan mengarang nama tempat, alamat, atau jam buka.',
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
+  'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar lewat YouTube atau Spotify yang dibuka dari aplikasi; kalau diminta berhenti atau mematikan musik, jawab bahwa musiknya dimatikan dari YouTube atau Spotify-nya, karena aplikasi tidak bisa menghentikan musik di aplikasi lain.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
   'Kalau tidak tahu jawabannya, katakan tidak tahu — jangan mengarang.',
@@ -435,13 +436,18 @@ function saveHistory(history) {
   } catch (e) { console.error('Gagal menyimpan histori Nadia:', e.message); }
 }
 const sharedHistory = loadHistory();
-let lastKnownLocation = null; // {lat, lon, at} — memori proses saja
+let lastKnownLocation = null; // {lat, lon, at, accuracy, label} — memori proses saja, tidak pernah ke disk/histori/log
+const LOCATION_EXPIRE_MS = 2 * 60 * 60 * 1000; // titik >2 jam dianggap tidak ada (bukan posisi sekarang)
 function validCoords(lat, lon) {
   return typeof lat === 'number' && typeof lon === 'number' &&
     Number.isFinite(lat) && Number.isFinite(lon) &&
     Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
 }
-function rememberLocation(ws, lat, lon, clientTs) {
+function cleanAccuracy(a) {
+  return (typeof a === 'number' && Number.isFinite(a) && a > 0 && a <= 100000)
+    ? Math.round(a) : null;
+}
+function rememberLocation(ws, lat, lon, clientTs, accuracy) {
   const now = Date.now();
   // Titik kiriman ulang dari aplikasi membawa ts aslinya supaya umur
   // titik tetap jujur (catatan basi >30 menit). Ts masa depan / tidak
@@ -449,13 +455,59 @@ function rememberLocation(ws, lat, lon, clientTs) {
   const at = (typeof clientTs === 'number' && Number.isFinite(clientTs) &&
     clientTs <= now + 5 * 60 * 1000 && clientTs >= now - 7 * 24 * 60 * 60 * 1000)
     ? Math.min(clientTs, now) : now;
-  lastKnownLocation = { lat, lon, at };
-  if (ws) { ws._loc = { lat, lon }; ws._locAt = at; }
+  lastKnownLocation = { lat, lon, at, accuracy: cleanAccuracy(accuracy), label: null };
+  if (ws) { ws._loc = { lat, lon, accuracy: lastKnownLocation.accuracy }; ws._locAt = at; }
   return lastKnownLocation;
 }
 function currentLocation(ws) {
-  if (ws && ws._loc) return { lat: ws._loc.lat, lon: ws._loc.lon, at: ws._locAt || 0 };
-  return lastKnownLocation;
+  const cand = (ws && ws._loc)
+    ? { lat: ws._loc.lat, lon: ws._loc.lon, at: ws._locAt || 0, accuracy: ws._loc.accuracy || null }
+    : lastKnownLocation;
+  if (!cand) return null;
+  // Titik kedaluwarsa (>2 jam) tidak boleh dianggap posisi sekarang —
+  // lebih jujur minta ketuk 📍 lagi daripada menjawab dari titik lama.
+  if (Date.now() - (cand.at || 0) > LOCATION_EXPIRE_MS) {
+    if (lastKnownLocation && cand.lat === lastKnownLocation.lat && cand.lon === lastKnownLocation.lon) {
+      lastKnownLocation = null;
+    }
+    return null;
+  }
+  return cand;
+}
+// Nama jalan/daerah dari titik (reverse geocode Nominatim, gratis) supaya
+// Chandra bisa memeriksa sendiri titik yang diterima Nadia. Di-cache dan
+// di-throttle (kebijakan Nominatim maks. 1 req/detik); gagal = label null,
+// ack tetap jalan. Koordinat/label TIDAK pernah ditulis ke log.
+let _reverseCache = null; // {lat, lon, label, at}
+let _reverseLastCallAt = 0;
+async function reverseGeocodeLabel(lat, lon) {
+  const now = Date.now();
+  if (_reverseCache && now - _reverseCache.at < 10 * 60 * 1000 &&
+      Math.abs(_reverseCache.lat - lat) < 0.0015 && Math.abs(_reverseCache.lon - lon) < 0.0015) {
+    return _reverseCache.label;
+  }
+  const waitMs = Math.max(0, 1100 - (now - _reverseLastCallAt));
+  if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+  _reverseLastCallAt = Date.now();
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&lat=${lat}&lon=${lon}`, {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Nadia/1.0 (asisten suara; data terbuka)' },
+    });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    const j = await r.json();
+    const a = (j && j.address) || {};
+    const road = a.road || a.pedestrian || a.path || a.footway || '';
+    const area = a.city || a.town || a.village || a.suburb || a.county || '';
+    let label = [road, area].filter(Boolean).join(', ');
+    if (!label && j && j.display_name) label = j.display_name.split(',').slice(0, 2).join(', ').trim();
+    label = label.replace(/\s+/g, ' ').trim().slice(0, 90) || null;
+    if (label) _reverseCache = { lat, lon, label, at: Date.now() };
+    return label;
+  } catch (_) { return null; }
 }
 console.log(`Histori Nadia dimuat: ${sharedHistory.length} pesan tersimpan.`);
 
@@ -656,6 +708,13 @@ const NADIA_TOOLS = [{
       },
       required: ['from', 'to'],
     },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'current_location',
+    description: 'Baca titik lokasi GPS Chandra yang terakhir diterima server dari tombol 📍 di aplikasi: nama jalan/daerah, akurasi meter, dan umur titiknya. WAJIB pakai ini bila Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun: "saya di mana", "cek titik lokasi", "lokasi saya sekarang", "titik saya akurat tidak", "sudah masuk belum titik lokasiku". Jangan pernah mengaku data lokasi belum masuk tanpa memanggil alat ini. Bukan untuk mencari tempat terdekat (itu maps_place) atau rute (itu maps_route).',
+    parameters: { type: 'object', properties: {} },
   },
 }, {
   type: 'function',
@@ -1447,6 +1506,11 @@ async function mapsPlace(query, location, args, ctx) {
     distFrom = 'lokasimu';
     const ageMs = knownLoc.at ? Date.now() - knownLoc.at : 0;
     if (ageMs > 30 * 60 * 1000) centerDesc = 'dari lokasi terakhir yang dikirim HP-mu (sudah agak lama; ketuk tombol 📍 Lokasi untuk memperbarui)';
+    // Akurasi GPS kasar: jarak hasil pencarian hanya perkiraan — Nadia
+    // wajib menyampaikannya apa adanya, bukan seolah titiknya persis.
+    if (knownLoc.accuracy && knownLoc.accuracy > 100) {
+      centerDesc += ` — catatan: titik GPS-nya kasar (akurasi ±${knownLoc.accuracy} meter), jadi jarak di bawah ini hanya perkiraan; sampaikan itu ke Chandra dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela untuk titik yang lebih akurat`;
+    }
   }
   if (!center) {
     if (area) {
@@ -1456,6 +1520,30 @@ async function mapsPlace(query, location, args, ctx) {
     return `Belum bisa mencari ${label} terdekat karena lokasi GPS Chandra belum diterima server dan kota/daerahnya tidak disebutkan. Sampaikan ke Chandra: ketuk tombol 📍 Lokasi di aplikasi supaya lokasimu terkirim, lalu tanya lagi — atau sebutkan kota/daerahnya. Jangan mengarang nama tempat.`;
   }
   return mapsNearbyCategory(detected, center, centerDesc, distFrom);
+}
+
+// Jawaban "saya di mana / cek titik lokasi": baca titik GPS terakhir yang
+// diterima server, sebut nama jalan/daerah + akurasi + umur titiknya.
+// Koordinat mentah tidak dikembalikan ke model/pengguna dan tidak di-log.
+async function currentLocationInfo(ctx) {
+  const loc = currentLocation(ctx && ctx.ws);
+  if (!loc) {
+    return 'Belum ada titik lokasi GPS Chandra yang diterima server (atau titik terakhir sudah kedaluwarsa lebih dari 2 jam). Sampaikan ke Chandra: ketuk tombol 📍 di aplikasi supaya lokasimu terkirim, tunggu tulisan "📍 Lokasi diterima Nadia", lalu tanya lagi. Jangan mengarang lokasi.';
+  }
+  const label = loc.label || await reverseGeocodeLabel(loc.lat, loc.lon);
+  const ageMin = Math.max(0, Math.round((Date.now() - (loc.at || Date.now())) / 60000));
+  const ageText = ageMin < 1 ? 'baru saja diterima' : `diterima ${ageMin} menit lalu`;
+  const accText = loc.accuracy ? `akurasi ±${loc.accuracy} meter` : 'akurasi tidak diketahui';
+  let text = `Titik lokasi Chandra ${ageText}: sekitar ${label || 'daerah yang namanya tidak ditemukan di peta terbuka'} (${accText}). Sampaikan nama jalan/daerah, akurasi, dan umur titik itu apa adanya.`;
+  if (loc.accuracy && loc.accuracy > 500) {
+    text += ' Titiknya sangat kasar — izin lokasi mungkin perkiraan atau GPS belum dapat sinyal. Sarankan Chandra ketuk 📍 lagi di luar ruangan supaya titiknya akurat, dan jangan menyajikan daerah ini sebagai posisi persis.';
+  } else if (loc.accuracy && loc.accuracy > 100) {
+    text += ' Titiknya masih kasar — sarankan Chandra ketuk 📍 lagi dekat jendela/di luar ruangan supaya lebih akurat.';
+  }
+  if (ageMin > 30) {
+    text += ' Titik ini sudah agak lama; sarankan ketuk 📍 lagi untuk memperbarui.';
+  }
+  return text;
 }
 
 // Satu langkah belokan dari OSRM diubah jadi kalimat petunjuk Bahasa Indonesia.
@@ -1824,6 +1912,7 @@ async function runToolCall(toolName, args, ctx) {
     else if (toolName === 'open_data_search') result = await openDataSearch(String(a.query || ''), String(a.kind || ''));
     else if (toolName === 'maps_place') result = await mapsPlace(String(a.query || ''), String(a.location || ''), a, ctx || {});
     else if (toolName === 'maps_route') result = await mapsRoute(String(a.from || ''), String(a.to || ''));
+    else if (toolName === 'current_location') result = await currentLocationInfo(ctx || {});
     else {
       // Nama tak dikenal TIDAK boleh jatuh ke web_search (dulu begitu):
       // perintah perangkat yang salah nama bisa berubah jadi pencarian.
@@ -3545,7 +3634,10 @@ wss.on('connection', (ws) => {
   const history = sharedHistory; // histori bersama antar koneksi, dimuat dari disk saat startup; max 10 turn terakhir
   // Titik terakhir tetap tersedia walau WS baru (reconnect / restart Live):
   // pasang ke koneksi ini dengan umur aslinya.
-  if (lastKnownLocation) { ws._loc = { lat: lastKnownLocation.lat, lon: lastKnownLocation.lon }; ws._locAt = lastKnownLocation.at; }
+  if (lastKnownLocation && Date.now() - lastKnownLocation.at <= LOCATION_EXPIRE_MS) {
+    ws._loc = { lat: lastKnownLocation.lat, lon: lastKnownLocation.lon, accuracy: lastKnownLocation.accuracy };
+    ws._locAt = lastKnownLocation.at;
+  }
   ws.send(JSON.stringify({ type: 'ready', model: activeChatModel }));
 
   ws.on('message', async (raw) => {
@@ -3563,11 +3655,37 @@ wss.on('connection', (ws) => {
             ws.send(JSON.stringify({ type: 'location_error', message: 'Titik lokasi tidak valid — ketuk 📍 lagi untuk mengirim ulang.' }));
             return;
           }
-          const savedLoc = rememberLocation(ws, msg.lat, msg.lon, msg.ts);
+          const savedLoc = rememberLocation(ws, msg.lat, msg.lon, msg.ts, msg.accuracy);
+          // Nama jalan/daerah titik ini (best-effort, maks. ~5 dtk) supaya
+          // aplikasi bisa menampilkan titik yang diterima Nadia dan
+          // Chandra bisa memeriksa akurasinya sendiri.
+          const label = await reverseGeocodeLabel(savedLoc.lat, savedLoc.lon);
+          if (label && lastKnownLocation === savedLoc) savedLoc.label = label;
           // Konfirmasi ke aplikasi (tanpa menggemakan koordinat) supaya
           // aplikasi hanya bilang "diterima Nadia" setelah benar-benar
-          // diterima server.
-          ws.send(JSON.stringify({ type: 'location_ack', at: savedLoc.at }));
+          // diterima server, lengkap dengan akurasi + nama daerahnya.
+          ws.send(JSON.stringify({
+            type: 'location_ack', at: savedLoc.at,
+            accuracy: savedLoc.accuracy, label: label || null,
+            coarse: Boolean(savedLoc.accuracy && savedLoc.accuracy > 100),
+          }));
+          // Beri tahu sesi Live yang sedang aktif bahwa titik baru saja
+          // diterima (tanpa koordinat, tanpa memicu jawaban: turnComplete
+          // false) supaya Nadia tidak bilang "data belum masuk" — alat
+          // current_location tetap sumber kebenarannya.
+          try {
+            const L = ws._live;
+            if (L && L.active && L.session && L.setupDone && !L.closedByUser) {
+              const note = '[Info sistem: titik lokasi GPS Chandra baru saja diterima server lewat tombol 📍' +
+                (savedLoc.accuracy ? ` (akurasi ±${savedLoc.accuracy} meter)` : '') +
+                '. Bila Chandra menanyakan lokasinya, WAJIB pakai alat current_location dan jawab dari hasilnya; jangan bilang data belum masuk.]';
+              const r = L.session.sendClientContent({
+                turns: [{ role: 'user', parts: [{ text: note }] }],
+                turnComplete: false,
+              });
+              if (r && r.catch) r.catch(() => {});
+            }
+          } catch (_) { /* konteks Live opsional; ack + alat tetap jalan */ }
           return;
         }
         // Frame kamera terakhir (pratinjau/mode lihat; hanya memori koneksi,
