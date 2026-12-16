@@ -106,7 +106,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?", "saya pegang apa?"), jelaskan HANYA yang benar-benar terlihat di gambar yang dilampirkan pada giliran ini. Benda yang disebut di percakapan sebelumnya BUKAN bukti untuk gambar sekarang — jangan mengulang benda lama (mis. jangan bilang dia memegang benda yang sama seperti jawaban sebelumnya) kecuali benda itu jelas terlihat lagi di gambar ini. Kalau gambar tidak ada, buram, atau bendanya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas — jangan menebak nama benda. Bila bendanya jelas dan butuh info nyata, gunakan alat web_search setelah mengenalinya dari gambar.',
   'Kalau yang ditunjukkan adalah foto, gambar berpigura, poster, lukisan, atau layar: jangan hanya bilang tidak bisa. Jelaskan yang terlihat (suasana, pakaian, tempat, benda-benda), BACA semua teks/nama/tanda yang terlihat di gambar, lalu cari informasi nyata memakai teks dan konteks itu (nama tercetak, tempat, landmark, judul karya) lewat web_search atau open_data_search dan sebutkan sumbernya. Kamu TIDAK bisa mengenali atau mencocokkan wajah orang dengan foto di internet: kalau ditanya "siapa orang ini?" dan tidak ada nama/teks yang terbaca, katakan terus terang kamu tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan pernah menebak identitas orang dari wajah.',
   'Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan.',
-  'Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain.',
+  'Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain. Sapaan singkat dari Chandra seperti "halo", "hai", "hei", atau "assalamualaikum" adalah ditujukan kepadamu: balas sapaannya dengan hangat, jangan diam. Chandra berbicara Bahasa Indonesia; bila ucapan pendeknya terdengar tidak jelas, tafsirkan sebagai Bahasa Indonesia.',
   'Kamu bisa mengoperasikan kamera, musik, dan perekam di HP Chandra lewat alat perintah yang tersedia. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun, panggil alat yang sesuai dan jangan menolak atau mengaku tidak bisa. Panggil alat hanya bila dia jelas memintamu melakukannya sekarang, bukan saat sekadar membicarakan kamera, foto, musik, atau rekaman.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau Chandra memerintahkan mencari/mengecek/membaca data atau informasi dengan kata-kata apa pun (mis. "cari...", "cek...", "baca data...", "carikan informasi..."), kamu WAJIB mencari sendiri memakai alat yang sesuai dan menjawab dari hasil yang ditemukan, menyebut sumbernya. Tempat/kategori tempat terdekat (dokter, klinik, apotek, warung, SPBU, ATM, masjid, sekolah, toko, hotel, bengkel, dan kategori lain apa pun) -> alat maps_place. Pengetahuan/buku/penelitian ilmiah/kode-proyek/dataset terbuka -> alat open_data_search. Berita dan info web terkini -> alat web_search. Kalau hasil pencarian tidak menemukan, katakan terus terang tidak menemukan — jangan mengarang. Sebaliknya, obrolan biasa yang sekadar menyebut topik (mis. "kemarin saya ke dokter") BUKAN perintah mencari: tanggapi sebagai obrolan, jangan memanggil alat pencarian.',
@@ -390,7 +390,30 @@ const HISTORY_MAX = 20; // 20 pesan = 10 turn terakhir, sama seperti batas lama
 function isPersistable(m) {
   return m && typeof m.content === 'string' && (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls));
 }
+// Penanda diam: jawaban persis "[DIAM]" (varian huruf besar/kecil, tanpa
+// kurung, tanda baca ekor) berarti ucapan bukan untuk Nadia. Penanda ini
+// tidak boleh tampil, terdengar, atau tersimpan — termasuk transkrip
+// pengguna pasangannya.
+function isDiamMarker(text) {
+  return /^\[?\s*diam\s*\]?[.!…,:;]*$/i.test(String(text || '').trim());
+}
+function couldBeDiamMarker(text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return true;
+  return '[diam]'.startsWith(t) || 'diam'.startsWith(t) || /^\[?diam\]?[.!…,:;]*$/.test(t);
+}
+function stripLeadingDiamMarker(text) {
+  return String(text || '').replace(/^\s*\[diam\][.!…,:;]?\s+/i, '');
+}
 function persistableHistory(history) {
+  const dropDiam = new Set();
+  history.forEach((m, i) => {
+    if (m && m.role === 'assistant' && isDiamMarker(m.content)) {
+      dropDiam.add(i);
+      if (history[i - 1] && history[i - 1].role === 'user') dropDiam.add(i - 1);
+    }
+  });
+  if (dropDiam.size) history = history.filter((_, i) => !dropDiam.has(i));
   // Balasan lama yang salah menulis Gus Fawaat dibersihkan sebelum disimpan
   // (konteks dari pesan tetangga); transkrip Chandra tidak diubah.
   return history.map((m, i) => {
@@ -3133,23 +3156,23 @@ async function runTurn(ws, history, userText, options) {
   const rawReply = await chatMaybeSearch(history, (tok) => {
     if (tokensFlushed) { ws.send(JSON.stringify({ type: 'token', text: tok })); return; }
     tokenBuffer += tok;
-    if (tokenBuffer.trim().length >= 6 && !'[DIAM]'.startsWith(tokenBuffer.trim())) {
+    if (!couldBeDiamMarker(tokenBuffer)) {
       tokensFlushed = true;
-      ws.send(JSON.stringify({ type: 'token', text: tokenBuffer }));
+      ws.send(JSON.stringify({ type: 'token', text: stripLeadingDiamMarker(tokenBuffer) }));
       tokenBuffer = '';
     }
   }, image, toolCtx);
-  if ((rawReply || '').trim() === '[DIAM]') {
+  if (isDiamMarker(rawReply)) {
     console.log('[diam] Ucapan bukan untuk Nadia (keramaian) — tidak dijawab');
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     return;
   }
   if (!tokensFlushed && tokenBuffer) {
-    ws.send(JSON.stringify({ type: 'token', text: tokenBuffer }));
+    ws.send(JSON.stringify({ type: 'token', text: stripLeadingDiamMarker(tokenBuffer) }));
   }
   // Balon final menimpa token streaming di aplikasi, jadi koreksi nama di
   // sini membersihkan tampilan, histori, dan teks yang dibacakan sekaligus.
-  const reply = correctKnownNames(rawReply, userText);
+  const reply = correctKnownNames(stripLeadingDiamMarker(rawReply), userText);
   history.push({ role: 'assistant', content: reply });
   if (history.length > 20) history.splice(0, history.length - 20);
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
@@ -3502,11 +3525,22 @@ function liveFinalizeTurn(ws) {
   if (!L) return;
   const userText = (L.userText || '').trim();
   learnPronunciationCorrection(userText);
-  const modelText = correctKnownNames((L.modelText || '').trim(), userText);
+  let modelText = correctKnownNames((L.modelText || '').trim(), userText);
+  const diamTurn = isDiamMarker(modelText);
+  if (diamTurn) modelText = '';
+  else modelText = stripLeadingDiamMarker(modelText);
+  const heldAudio = L.heldAudio || [];
   const hadActivity = L.speaking || userText || modelText;
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
+  L.diamFlushed = false;
+  L.heldTokens = '';
+  L.heldAudio = [];
+  if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
+  else if (heldAudio.length) {
+    for (const data of heldAudio) ws.send(JSON.stringify({ type: 'live_audio', base64: data }));
+  }
   // Alat perangkat penutup sesi (musik/rekam) sudah dieksekusi di giliran
   // ini: pengakuan lisan baru saja selesai (atau timeout pengaman) —
   // tutup sesi Live dan kembali ke jalur biasa. Regex perintah TIDAK
@@ -3572,7 +3606,7 @@ function liveFinalizeTurn(ws) {
     }
     if (lv || cam) console.log('[live] Perintah kamera di Live, sesi tetap hidup:', userText.slice(0, 40));
   }
-  if (userText || modelText) {
+  if (!diamTurn && (userText || modelText)) {
     if (userText) sharedHistory.push({ role: 'user', content: userText });
     if (modelText) sharedHistory.push({ role: 'assistant', content: modelText });
     if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
@@ -3625,10 +3659,14 @@ function liveSavePartialTurn(ws) {
   if (!L) return;
   const userText = (L.userText || '').trim();
   learnPronunciationCorrection(userText);
-  const modelText = correctKnownNames((L.modelText || '').trim(), userText);
+  const modelText = stripLeadingDiamMarker(correctKnownNames((L.modelText || '').trim(), userText));
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
+  L.diamFlushed = false;
+  L.heldTokens = '';
+  L.heldAudio = [];
+  if (isDiamMarker(modelText)) return;
   if (!userText && !modelText) return;
   if (userText && isStopCommand(userText)) return;
   if (userText) sharedHistory.push({ role: 'user', content: userText });
@@ -3644,6 +3682,30 @@ function liveSavePartialTurn(ws) {
 // (dikirim juga sebagai 'token' supaya balonnya mengalir seperti biasa).
 // Untuk modality AUDIO, bagian modelTurn berisi inlineData (audio); bagian
 // teks di sana tidak diharapkan — kalau ada, tetap diteruskan sebagai token.
+// Penahan penanda [DIAM] di Live: token transkrip + audio awal giliran
+// ditahan sampai jelas bukan penanda diam, supaya "[DIAM]" tidak pernah
+// tampil/terdengar di aplikasi. Begitu jelas jawaban sungguhan, yang
+// ditahan dikirim berurutan; giliran penanda dibuang di liveFinalizeTurn.
+function liveFlushHeld(ws, L) {
+  if (L.diamFlushed) return;
+  L.diamFlushed = true;
+  const t = stripLeadingDiamMarker(L.heldTokens || '');
+  L.heldTokens = '';
+  if (t) ws.send(JSON.stringify({ type: 'token', text: t }));
+  const aud = L.heldAudio || [];
+  L.heldAudio = [];
+  if (aud.length && !L.speaking) {
+    L.speaking = true;
+    ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
+  }
+  for (const data of aud) ws.send(JSON.stringify({ type: 'live_audio', base64: data }));
+}
+function liveHoldModelText(ws, L, t) {
+  L.modelText += t;
+  if (L.diamFlushed) { ws.send(JSON.stringify({ type: 'token', text: t })); return; }
+  L.heldTokens = (L.heldTokens || '') + t;
+  if (!couldBeDiamMarker(L.heldTokens)) liveFlushHeld(ws, L);
+}
 function handleLiveMessage(ws, msg) {
   const L = ws._live;
   if (!L || !msg || typeof msg !== 'object') return;
@@ -3743,15 +3805,19 @@ function handleLiveMessage(ws, msg) {
   if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
     for (const part of sc.modelTurn.parts) {
       if (part.inlineData && part.inlineData.data) {
-        if (!L.speaking) {
-          L.speaking = true;
-          ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
+        if (!L.diamFlushed && couldBeDiamMarker(L.modelText || '')) {
+          (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
+        } else {
+          if (!L.diamFlushed) liveFlushHeld(ws, L);
+          if (!L.speaking) {
+            L.speaking = true;
+            ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
+          }
+          ws.send(JSON.stringify({ type: 'live_audio', base64: part.inlineData.data }));
         }
-        ws.send(JSON.stringify({ type: 'live_audio', base64: part.inlineData.data }));
       }
       if (typeof part.text === 'string' && part.text) {
-        L.modelText += part.text;
-        ws.send(JSON.stringify({ type: 'token', text: part.text }));
+        liveHoldModelText(ws, L, part.text);
       }
     }
   }
@@ -3759,9 +3825,7 @@ function handleLiveMessage(ws, msg) {
     L.userText += sc.inputTranscription.text;
   }
   if (sc.outputTranscription && typeof sc.outputTranscription.text === 'string') {
-    const t = sc.outputTranscription.text;
-    L.modelText += t;
-    ws.send(JSON.stringify({ type: 'token', text: t }));
+    liveHoldModelText(ws, L, sc.outputTranscription.text);
   }
   if (sc.turnComplete) liveFinalizeTurn(ws);
 }
@@ -3962,6 +4026,7 @@ function startLiveSession(ws) {
   const live = {
     active: false, connecting: true, session: null, setupDone: false,
     userText: '', modelText: '', speaking: false,
+    diamFlushed: false, heldTokens: '', heldAudio: [],
     resumptionHandle: seedResumptionHandle, // lanjutkan sesi sebelumnya kalau handle masih segar (disimpan per proses, bukan per koneksi browser)
     reconnects: 0, reconnectTimer: null,
     stableTimer: null, goAway: false, closedByUser: false,
@@ -4039,6 +4104,9 @@ function restartLiveSession(ws, reason, opts) {
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
+  L.diamFlushed = false;
+  L.heldTokens = '';
+  L.heldAudio = [];
   if (s) { try { const r = s.close(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
   if (ws.readyState !== 1) { ws._live = null; return; }
   // Rollover/watchdog: tanpa state PROCESSING supaya status tidak
