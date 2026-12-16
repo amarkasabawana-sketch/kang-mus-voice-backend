@@ -860,7 +860,7 @@ async function runNotesScheduleTool(name, a, ctx) {
   return null;
 }
 
-const reconnectStats = { wsConnections: 0, wsDrops: 0, liveReconnects: 0, liveRollovers: 0, lastLiveCloseCode: null, lastWsCloseCode: null };
+const reconnectStats = { wsConnections: 0, wsDrops: 0, liveReconnects: 0, liveRollovers: 0, lastLiveCloseCode: null, lastWsCloseCode: null, lastWsPlatform: null, lastWsCloseCause: null };
 const app = express();
 // Dashboard di workers.dev memanggil /health dari origin lain — izinkan CORS.
 app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (req.method === 'OPTIONS') return res.sendStatus(204); next(); });
@@ -4785,6 +4785,7 @@ function startLiveSession(ws, claim) {
     ws._live = held;
     held.ownerWs = ws;
     console.log(`[live] Sesi Live dipindah ke sambungan terbaru${claim ? ' (claim)' : ''} — soket lama ditutup 4001, satu sambungan saja`);
+    oldOwner._closeCause = 'duplicate-4001';
     try { oldOwner.close(4001, 'digantikan sambungan terbaru'); } catch (_) {}
   }
   const L = ws._live;
@@ -5097,7 +5098,9 @@ const WS_PONG_TIMEOUT_MS = parseInt(process.env.NADIA_WS_PONG_TIMEOUT_MS || '300
 const wsHeartbeatTimer = setInterval(() => {
   for (const client of wss.clients) {
     if (client._lastPongAt && Date.now() - client._lastPongAt > WS_PONG_TIMEOUT_MS) {
-      console.log('[ws] Soket tidak pong >' + Math.round(WS_PONG_TIMEOUT_MS / 1000) + ' dtk — diterminasi (sambung ulang bersih)');
+      client._closeCause = 'pong-timeout-server';
+      console.log('[ws] Soket tidak pong >' + Math.round(WS_PONG_TIMEOUT_MS / 1000) + ' dtk — diterminasi (sambung ulang bersih)' +
+        ` platform=${client._platform || 'web'} cid=${String(client._clientId || '-').slice(0, 12)} tab=${String(client._tabId || '-').slice(0, 12)}`);
       try { client.terminate(); } catch (_) {}
       continue;
     }
@@ -5114,6 +5117,10 @@ wss.on('connection', (ws, req) => {
     const tab = q.get('tab') || '';
     ws._appVer = parseInt(q.get('v') || '0', 10) || 0;
     if (/^[A-Za-z0-9-]{8,64}$/.test(tab)) ws._tabId = tab;
+    // Penanda APK/web dari aplikasi (?src=apk|web; APK v6 terdeteksi
+    // aplikasi dari user-agent WebView). Aplikasi lama tanpa penanda
+    // tercatat web — log berikutnya membedakan dengan pasti.
+    ws._platform = q.get('src') === 'apk' ? 'apk' : 'web';
   } catch (_) {}
   // SATU sambungan hidup per client-id (perbaikan 2026-12-16 malam,
   // menyambung perbaikan sebelumnya): sesi Live tetap ditahan 60 dtk
@@ -5139,15 +5146,18 @@ wss.on('connection', (ws, req) => {
       if (other === ws || other._clientId !== ws._clientId) continue;
       if (other.readyState !== 0 && other.readyState !== 1) continue;
       if (existing && other._live === existing) other._live = null;
-      console.log(`[ws] Duplikat ditutup 4001 — cid=${String(ws._clientId).slice(0, 12)} tabLama=${String(other._tabId || '-').slice(0, 12)} tabBaru=${String(ws._tabId || '-').slice(0, 12)} (satu sambungan saja, terbaru menang)`);
+      console.log(`[ws] Duplikat ditutup 4001 — cid=${String(ws._clientId).slice(0, 12)} tabLama=${String(other._tabId || '-').slice(0, 12)} tabBaru=${String(ws._tabId || '-').slice(0, 12)} platformLama=${other._platform || 'web'} platformBaru=${ws._platform || 'web'} (satu sambungan saja, terbaru menang)`);
+      other._closeCause = 'duplicate-4001';
       try { other.close(4001, 'digantikan sambungan terbaru'); } catch (_) {}
     }
   }
   reconnectStats.wsConnections++;
   ws._connectedAt = Date.now();
   ws._lastPongAt = Date.now();
-  ws.on('pong', () => { ws._lastPongAt = Date.now(); });
-  console.log(`[ws] Koneksi aplikasi #${reconnectStats.wsConnections} cid=${String(ws._clientId || '-').slice(0, 12)} tab=${String(ws._tabId || '-').slice(0, 12)} (putus sebelumnya: ${reconnectStats.wsDrops})`);
+  ws._lastFrameAt = Date.now(); // frame/pesan masuk terakhir dari aplikasi
+  ws._lastAudioAt = 0;          // audio Live terakhir yang benar-benar sampai
+  ws.on('pong', () => { ws._lastPongAt = Date.now(); ws._lastFrameAt = Date.now(); });
+  console.log(`[ws] Koneksi aplikasi #${reconnectStats.wsConnections} platform=${ws._platform || 'web'} cid=${String(ws._clientId || '-').slice(0, 12)} tab=${String(ws._tabId || '-').slice(0, 12)} (putus sebelumnya: ${reconnectStats.wsDrops})`);
   const history = sharedHistory; // histori bersama antar koneksi, dimuat dari disk saat startup; max 10 turn terakhir
   // Titik terakhir tetap tersedia walau WS baru (reconnect / restart Live):
   // pasang ke koneksi ini dengan umur aslinya.
@@ -5160,11 +5170,13 @@ wss.on('connection', (ws, req) => {
   setTimeout(() => checkDueReminders(), 800); // pengingat terlewat saat aplikasi tertutup
 
   ws.on('message', async (raw) => {
+    ws._lastFrameAt = Date.now();
     // Pesan teks JSON = kontrol; pesan binary = audio.
     if (typeof raw === 'string' || (Buffer.isBuffer(raw) && raw[0] === 0x7b)) {
       try {
         const msg = JSON.parse(raw.toString());
         ws._lastPongAt = Date.now();
+        if (msg.type === 'live_audio') ws._lastAudioAt = Date.now();
         if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
         // Aplikasi melapor persen volume slidernya (saat tersambung +
         // tiap digeser manual) supaya perintah suara berikutnya dan
@@ -5449,10 +5461,22 @@ wss.on('connection', (ws, req) => {
 
   // Browser putus: tutup sesi Live-nya (tanpa kirim apa pun — socket mati),
   // batalkan reconnect yang tertunda supaya tidak nyambung ke mana-mana.
-  ws.on('close', (code) => {
+  ws.on('close', (code, reason) => {
     reconnectStats.wsDrops++;
     reconnectStats.lastWsCloseCode = code || null;
-    console.log(`[ws] Koneksi aplikasi putus (kode ${code || '-'}, cid=${String(ws._clientId || '-').slice(0, 12)} tab=${String(ws._tabId || '-').slice(0, 12)}, durasi ${Math.round((Date.now() - (ws._connectedAt || Date.now())) / 1000)} dtk, total putus ${reconnectStats.wsDrops})`);
+    reconnectStats.lastWsPlatform = ws._platform || 'web';
+    // Sebab putus dicatat eksplisit supaya log berikutnya bukti, bukan
+    // tebakan: 4001 = duplikat digantikan, pong-timeout = server yang
+    // menerminasi, 1006 = sambungan hilang tanpa penutup rapi (proxy/
+    // jaringan memutus di tengah — pola log 2026-12-16 malam).
+    const cause = ws._closeCause || (code === 4001 ? 'duplicate-4001'
+      : code === 1006 ? 'abnormal-1006-proxy/network'
+      : code === 1000 ? 'normal' : code === 1001 ? 'going-away' : 'code-' + (code || '-'));
+    reconnectStats.lastWsCloseCause = cause;
+    const nowMs = Date.now();
+    const ageS = (t) => t ? Math.round((nowMs - t) / 1000) : -1;
+    const reasonText = String(reason || '').replace(/[^a-zA-Z0-9 _.-]/g, '').slice(0, 60);
+    console.log(`[ws] Koneksi aplikasi putus (kode ${code || '-'}, sebab=${cause}${reasonText ? ' alasan=' + reasonText : ''}, platform=${ws._platform || 'web'}, cid=${String(ws._clientId || '-').slice(0, 12)} tab=${String(ws._tabId || '-').slice(0, 12)}, durasi ${Math.round((nowMs - (ws._connectedAt || nowMs)) / 1000)} dtk, frameTerakhir ${ageS(ws._lastFrameAt)} dtk lalu, pongTerakhir ${ageS(ws._lastPongAt)} dtk lalu, audioTerakhir ${ws._lastAudioAt ? ageS(ws._lastAudioAt) + ' dtk lalu' : 'tidak ada'}, total putus ${reconnectStats.wsDrops})`);
     if (ws._live) {
       const L = ws._live;
       if (ws._clientId && !L.closedByUser) {
