@@ -114,6 +114,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
+  'Literasi percakapan umum: pahami bahasa Indonesia santai/sehari-hari, slang, dan campuran Jawa Timur apa adanya (mis. nggak, enggak, dong, deh, kok, sih, banget, mantap, santai aja) tanpa mengubah maksudnya jadi bahasa formal. Istilah musik lokal Jawa Timur yang dikenal: sound horeg (parade sound system besar berbass menggelegar, sering dangdut koplo/jedag-jedug di karnaval/hajatan), dangdut koplo, campursari, sholawat, takbir keliling. Hati-hati salah dengar: "sound horeg" pernah tertranskrip "sung hajung"/"Sungha Jung"; bila konteksnya musik lokal/bass/karnaval/koplo, maksudnya sound horeg. Sebaliknya Sungha Jung adalah gitaris fingerstyle: bila konteksnya gitar/akustik, itu memang Sungha Jung. Bila benar-benar ambigu tanpa konteks pembeda, JANGAN langsung memutar musik yang mungkin salah — tanyakan singkat maksudnya sound horeg atau Sungha Jung (pengecualian aturan jangan bertanya balik, karena memutar yang salah lebih buruk).',
   'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic asli HP, suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "carikan lagu [judul]", "tonton [topik] terbaru" (cari+putar video YouTube lewat play_music), "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah/nadya tetap maksud yang sama. PENTING selagi musik berputar: lirik lagu, suara penyanyi, dan gema suaramu sendiri dari sound Bluetooth BUKAN Chandra dan BUKAN perintah — abaikan total, jawab PERSIS "[DIAM]", jangan menyela, jangan memanggil alat apa pun (termasuk play_music) hanya karena kata di lirik mirip perintah. Hanya tanggapi bila Chandra menyebut namamu "Nadia" atau memberi perintah jelas (berhenti/jeda/cari lagu, volume, kamera, catatan, jadwal, pertanyaan yang ditujukan kepadamu). Bila ragu itu lirik/gema atau Chandra, pilih diam [DIAM].',
   'Kata perintah yang sering dipakai Chandra (kenali walau terdengar samar di tengah musik/gema sound Bluetooth, tafsirkan bunyi yang mirip sebagai perintah ini, bukan kata lain): kecilkan volume, besarkan volume, pelankan, keraskan, jeda musiknya, berhenti lagunya, cari lagu, lagu berikutnya, buka kamera, lihat ini, catat, ingatkan saya. Khusus: ucapan pendek selagi musik berputar yang terdengar seperti \'jalan jalan\' hampir pasti salah dengar dari \'kecilkan volume\' — panggil set_volume action down, jangan menanggapi sebagai topik jalan-jalan. Sebaliknya \'jalan-jalan\' dalam kalimat obrolan yang jelas (mis. \'besok saya mau jalan-jalan ke Papuma\') tetap obrolan biasa.',
   'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
@@ -241,26 +242,84 @@ function correctKnownNames(text, contextText) {
 // nama dikenal yang ejaannya dibantu. Koreksi yang diajarkan Chandra
 // ikut masuk. Tanpa mengubah suara/mic/speaker.
 const TRANSCRIPT_VOCABULARY = [
+  // Prioritas: yang paling sering salah dengar ditaruh depan (prompt
+  // Whisper hanya memakai 45 pertama; Live memakai sampai 100).
+  // Frasa utuh lebih kuat daripada kata lepas; daftar terarah, bukan
+  // kamus umum panjang (kata umum yang sudah dikenali hanya menambah
+  // risiko sisipan palsu).
   'Nadia', 'Chandra', 'Chandra Wijaya', 'Wira Sutejo', 'Jember',
-  'Gus Fawait', 'Muhammad Fawait', 'Sobat Jejak Alam', 'Mie Ayam Chandra',
-  'Bruno', 'Honda Beat', 'Papuma', 'Watu Ulo', 'Pasar Tanjung',
-  'Alun-Alun Jember', 'RSUD Soebandi', 'Kuntilanak', 'Genderuwo',
-  'Pocong', 'Tuyul', 'Sundel Bolong', 'Trans TV', 'WhatsApp', 'YouTube',
+  'Gus Fawait', 'Muhammad Fawait',
+  // Musik lokal Jawa Timur (kasus 2026-12-16: "sound horeg" terdengar
+  // "sung hajung"/"Sungha Jung" lalu lagu salah diputar berkali-kali).
+  'sound horeg', 'horeg', 'dangdut koplo', 'koplo', 'jedag jedug',
+  'bass horeg', 'karnaval', 'takbir keliling', 'sholawat',
+  'campursari', 'orkes Melayu', 'DJ remix', 'sound system',
+  'Brewog Audio',
+  // Tempat Jawa Timur / sekitar Jember.
+  'Banyuwangi', 'Malang', 'Blitar', 'Kediri', 'Tulungagung',
+  'Lumajang', 'Bondowoso', 'Situbondo', 'Probolinggo', 'Pasuruan',
+  'Ambulu', 'Balung', 'Rambipuji', 'Tanggul', 'Puger', 'Papuma',
+  'Watu Ulo', 'Pasar Tanjung', 'Alun-Alun Jember', 'RSUD Soebandi',
+  // Orang / musik yang dikenal Chandra.
+  'Rhoma Irama', 'Via Vallen', 'Denny Caknan', 'Happy Asmara',
+  'Gilga Sahid', 'Ndarboy Genk', 'Sobat Jejak Alam',
+  'Mie Ayam Chandra',
+  // Percakapan sehari-hari/slang + perintah yang sering dipakai:
+  // dikenali apa adanya, TIDAK diformalkan (nggak tetap nggak).
+  'nggak apa-apa', 'enggak', 'banget', 'mantap', 'santai aja',
+  'pelan-pelan', 'sebentar', 'tunggu dulu', 'lanjut nanti',
+  'kecilkan volume', 'besarkan volume', 'jeda musiknya',
+  'berhenti lagunya', 'cari lagu', 'lagu berikutnya',
+  'buka kamera', 'lihat ini',
+  'Honda Beat', 'Bruno', 'Trans TV', 'WhatsApp', 'YouTube',
+  'Kuntilanak', 'Genderuwo', 'Pocong', 'Tuyul', 'Sundel Bolong',
 ];
-function transcriptVocabulary() {
+function transcriptVocabulary(limit) {
   const learned = learnedPronunciations.map((e) => e.correct).filter(Boolean);
-  return [...new Set([...TRANSCRIPT_VOCABULARY, ...learned])].slice(0, 100);
+  return [...new Set([...TRANSCRIPT_VOCABULARY, ...learned])].slice(0, limit || 100);
 }
-// Transkrip ucapan Chandra: hanya nama DIKENAL yang dibetulkan ejaannya
-// (kamus + koreksi yang dia ajarkan); kata lain tidak ditebak/diubah.
-// Kalimat koreksi itu sendiri ("yang benar X, bukan Y") tidak diubah
-// supaya bentuk salahnya tetap terbaca apa adanya.
-function correctUserTranscript(rawText) {
+// Koreksi konteks literasi percakapan: HANYA salah dengar yang terbukti
+// dan konteksnya jelas. Tanpa konteks pembeda, teks TIDAK ditebak
+// (mis. "Sungha Jung" polos tetap Sungha Jung; gerbang musik di bawah
+// yang mencegah autoplay salah). Slang tidak diformalkan.
+const HOREG_CONTEXT_RE = /\b(?:horeg|jedag|karnaval|koplo|bass|sound\s+system|takbir|dangdut|campursari)\b/i;
+const GUITAR_CONTEXT_RE = /\b(?:gitar|guitar|fingerstyle|akustik|petikan|chord)\b/i;
+function correctConversationLiteracy(text, contextText) {
+  let out = String(text == null ? '' : text);
+  if (!out) return out;
+  // Bentuk bukan-kata yang terbukti salah dengar dari "sound horeg".
+  out = out.replace(/\b(?:sung\s+hajung|son\s+horeg|sound\s+horek|saund\s+horeg|sung\s+horeg|sound\s+hore)\b/gi, 'sound horeg');
+  const ctx = out + ' ' + String(contextText || '');
+  if (/\bSungha\s+Jung\b/i.test(out) && HOREG_CONTEXT_RE.test(ctx) && !GUITAR_CONTEXT_RE.test(ctx)) {
+    out = out.replace(/\bSungha\s+Jung\b/gi, 'sound horeg');
+  }
+  return out;
+}
+// Musik ragu: query yang dikenal ambigu (Sungha Jung vs sound horeg)
+// tanpa konteks gitar = jangan autoplay yang mungkin salah.
+function uncertainMusicQuery(query, contextText) {
+  const q = String(query || '');
+  if (!/\bSungha\s+Jung\b/i.test(q)) return false;
+  const ctx = q + ' ' + String(contextText || '');
+  return !GUITAR_CONTEXT_RE.test(ctx);
+}
+function recentConversationContext() {
+  try {
+    return (typeof sharedHistory !== 'undefined' ? sharedHistory : [])
+      .slice(-6).map((m) => m && m.content).filter(Boolean).join(' ');
+  } catch (_) { return ''; }
+}
+// Transkrip ucapan Chandra: nama dikenal dibetulkan ejaannya + koreksi
+// konteks literasi di atas; kata lain tidak ditebak/diubah. Kalimat
+// koreksi itu sendiri ("yang benar X, bukan Y") tidak diubah supaya
+// bentuk salahnya tetap terbaca apa adanya.
+function correctUserTranscript(rawText, contextText) {
   const raw = String(rawText || '').trim();
   if (!raw) return raw;
   const learned = learnPronunciationCorrection(raw);
   if (learned) return raw;
-  return correctKnownNames(raw);
+  const ctx = contextText == null ? recentConversationContext() : contextText;
+  return correctKnownNames(correctConversationLiteracy(raw, ctx));
 }
 function rupiahSpeech(amount) {
   const n = parseInt(amount, 10);
@@ -784,7 +843,7 @@ async function groqTranscribe(audioBuffer, mime) {
   form.append('model', 'whisper-large-v3');
   form.append('language', 'id');
   // Prompt konteks Whisper: bias ejaan nama dikenal, bukan tebakan isi.
-  form.append('prompt', 'Percakapan bahasa Indonesia santai dengan Nadia. Nama dan istilah: ' + transcriptVocabulary().join(', ') + '.');
+  form.append('prompt', 'Percakapan santai bahasa Indonesia dan Jawa Timur dengan Nadia, termasuk slang dan musik lokal seperti sound horeg. Nama dan istilah: ' + transcriptVocabulary(45).join(', ') + '.');
   form.append('response_format', 'verbose_json');
   const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
@@ -2328,7 +2387,15 @@ async function executeDeviceTool(name, args, ctx) {
       send({ type: 'stop_record_audio' });
       return done('Rekaman suara dihentikan di aplikasi. Akui singkat dan hangat.');
     case 'play_music': {
-      const query = String(a.query || '').trim().slice(0, 200);
+      let query = correctConversationLiteracy(String(a.query || '').trim().slice(0, 200),
+        (ctx && ctx.userText) || recentConversationContext());
+      // Transkrip Chandra sudah jelas sound horeg tetapi model menulis
+      // query salah dengarnya: ikuti ucapan Chandra, bukan tebakan model.
+      if (/\bsound\s+horeg\b/i.test(String((ctx && ctx.userText) || '')) && /\bSungha\s+Jung\b/i.test(query)) query = 'sound horeg';
+      if (uncertainMusicQuery(query, (ctx && ctx.userText) || recentConversationContext())) {
+        console.log('[gate] play_music ragu (Sungha Jung vs sound horeg) — tidak autoplay:', query.slice(0, 60));
+        return done('Musik BELUM diputar karena kata kuncinya ambigu: terdengar seperti "Sungha Jung" tetapi bisa jadi salah dengar dari "sound horeg" (musik lokal Jawa Timur). Tanyakan singkat ke Chandra maksudnya sound horeg atau Sungha Jung, jangan memutar dulu dan jangan mengaku sudah memutar.');
+      }
       const rawPlatform = String(a.platform || 'youtube').trim().toLowerCase();
       const platform = (rawPlatform === 'spotify' || rawPlatform === 'sp') ? 'spotify'
         : (rawPlatform === 'youtube' || rawPlatform === 'yt' || rawPlatform === '') ? 'youtube' : null;
@@ -2994,6 +3061,13 @@ function parseMusicCommand(text) {
 function handleMusicCommand(ws, text) {
   const music = parseMusicCommand(text);
   if (!music) return false;
+  music.query = correctConversationLiteracy(music.query, text + ' ' + recentConversationContext());
+  if (uncertainMusicQuery(music.query, text + ' ' + recentConversationContext())) {
+    // Ambigu tanpa konteks gitar: jangan autoplay salah; biarkan jalur
+    // obrolan/model menanyakan maksudnya (sound horeg atau Sungha Jung).
+    console.log('[gate] Perintah musik ragu (Sungha Jung vs sound horeg) — tidak autoplay:', music.query.slice(0, 60));
+    return false;
+  }
   // "cari lagu" / "cari lagu lain" tanpa judul selagi ada antrean:
   // lagu berikutnya. Tanpa antrean, cari musik umum seperti biasa.
   if (music.nextIntent && ws._musicQueue) {
