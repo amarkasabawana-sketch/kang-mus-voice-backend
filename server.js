@@ -114,7 +114,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
   'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
-  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic wireless dekat mulutnya, jadi suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya.',
+  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic wireless dekat mulutnya, jadi suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah/nadya tetap maksud yang sama.',
   'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
   'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
   'Kalau pesan pengguna mengandung "[lokasi saya: LAT, LON]", itu adalah lokasi GPS-nya saat ini (realtime dari HP-nya). Untuk pertanyaan arah, pakai koordinat itu sebagai titik berangkat di maps_route (isi from dengan "LAT, LON" persis seperti tertulis), dan sebutkan nama jalan/daerahnya kalau kamu tahu dari hasil rute. Untuk pencarian tempat terdekat, server otomatis memakai GPS terakhir itu di maps_place walau tag lokasi tidak ada di pesan (mis. di Mode Live atau pesan ketik).',
@@ -960,7 +960,7 @@ const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'play_music',
-    description: 'Putar musik LANGSUNG di dalam aplikasi Nadia dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama lalu putar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti/jeda (itu control_music).',
+    description: 'Putar musik LANGSUNG di dalam aplikasi Nadia dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama, ganti lagu dangdut koplo selagi lagu lain berputar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti/jeda (itu control_music).',
     parameters: {
       type: 'object',
       properties: {
@@ -2855,6 +2855,11 @@ const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
 const MUSIC_RE = /^\s*(?:nadia[,\s]*)?(?:putar|putarkan|mainkan|play)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 const MUSIC_OPEN_RE = /^\s*(?:nadia[,\s]*)?buka\s+(?:musik|lagu)\b(.*)$/i;
 const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+// "cari lagu [judul]" / "ganti lagu [judul]" selagi lagu berputar
+// (keluhan Chandra 2026-12-16: perintah ini tidak dimengerti di tengah
+// lagu): cari/ganti + lagu/musik = putar lagu itu. Tanpa judul atau
+// "lagu lain" = lagu berikutnya dari antrean (nextIntent).
+const MUSIC_SEARCH_RE = /^\s*(?:(?:nadia|nadya|dia)[,\s]*)?(?:tolong\s+|coba\s+)?(?:cari|carikan|ganti|gantikan|gantiin)\s+(?:lagu|musik)(?:nya)?\b\s*(?:jadi\s+|ke\s+|dengan\s+|sama\s+)?(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 function parseMusicCommand(text) {
   const s = String(text || '');
   let query, rawPlatform, o = null;
@@ -2862,6 +2867,14 @@ function parseMusicCommand(text) {
   if (m) {
     query = (m[1] || '').trim().replace(/^(lagu|musik)\s+/i, '');
     rawPlatform = (m[2] || '').toLowerCase();
+  } else if (MUSIC_SEARCH_RE.test(s)) {
+    const sm = MUSIC_SEARCH_RE.exec(s);
+    query = (sm[1] || '').trim().replace(/^(lagu|musik)\s+/i, '').replace(/\s+(dong|ya|deh)$/i, '');
+    rawPlatform = (sm[2] || '').toLowerCase();
+    if (!query || /^(lain|lainnya|baru|berikutnya|next)$/i.test(query)) {
+      return { query: 'musik', platform: 'youtube', platformName: 'YouTube',
+        url: 'https://www.youtube.com/results?search_query=musik', external: false, nextIntent: true };
+    }
   } else {
     o = MUSIC_OPEN_RE.exec(s);
     if (!o) return null;
@@ -2885,6 +2898,14 @@ function parseMusicCommand(text) {
 function handleMusicCommand(ws, text) {
   const music = parseMusicCommand(text);
   if (!music) return false;
+  // "cari lagu" / "cari lagu lain" tanpa judul selagi ada antrean:
+  // lagu berikutnya. Tanpa antrean, cari musik umum seperti biasa.
+  if (music.nextIntent && ws._musicQueue) {
+    ws.send(JSON.stringify({ type: 'music_control', action: 'next' }));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+    console.log('[musik] Kontrol: next (cari lagu lain)');
+    return true;
+  }
   if (music.external) {
     ws.send(JSON.stringify({ type: 'open_url', url: music.url, platform: music.platform, text: 'Membuka ' + music.platformName + ': ' + music.query + ' — tinggal ketuk putar ya.' }));
     console.log('[musik] Buka ' + music.platform + ': ' + music.query);
@@ -2899,7 +2920,7 @@ function handleMusicCommand(ws, text) {
 // Kontrol musik di aplikasi: jeda/lanjut/berhenti/berikutnya.
 // "berhenti musik" BUKAN perintah tidur (isStopCommand mengecualikan).
 const MUSIC_CONTROL_RE = new RegExp('^\\s*' + '(?:(?:nadia|nadya|dia)(?:\\s*,\\s*|\\s+))?' +
-  '(?:(jeda|pause|tunda)|(lanjutkan|lanjut|resume|putar lagi)|(berhenti|stop|matikan|hentikan)|(berikutnya|next|ganti lagu|lagu berikutnya))' +
+  '(?:(jeda|jedah|pause|tunda|istirahatkan)|(lanjutkan|lanjut|resume|putar lagi)|(berhenti|berenti|berhentiin|stop|matikan|hentikan|setop)|(berikutnya|next|ganti lagu|cari lagu lain|lagu berikutnya|lagu lain))' +
   '\\s*(?:musiknya|lagunya|musik|lagu)?(?:\\s+(?:dong|ya|deh))?[.!?\\s]*$', 'i');
 function handleMusicControlCommand(ws, text) {
   const m = MUSIC_CONTROL_RE.exec(String(text || '').trim());
@@ -3637,10 +3658,14 @@ function sendLiveAlive(ws, L, force) {
 const EMBEDDED_COMMAND_RES = [
   /(?:nadia|nadya|dia)?[\s,]*(?:tolong\s+)?(?:kecilkan|perkecil|pelankan|kurangi|turunkan|rendahkan|besarkan|perbesar|keraskan|naikkan|tingkatkan)\s+(?:volume|suara)(?:nya|mu)?/i,
   /(?:volume|suara)(?:nya|mu)?\s+(?:ke\s+|jadi\s+|di\s+)?(?:\d{1,3}|maksimal|maksimum|penuh|normal|setengah)(?:\s*persen)?/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:jeda|pause|tunda)\s+(?:musik|lagu)(?:nya)?/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:berhenti|stop|matikan|hentikan)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:jeda|jedah|pause|tunda)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:berhenti|berenti|berhentiin|stop|setop|matikan|hentikan)\s+(?:musik|lagu)(?:nya)?/i,
   /(?:nadia|nadya|dia)?[\s,]*(?:lanjutkan|putar lagi)\s+(?:musik|lagu)(?:nya)?/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:lagu berikutnya|ganti lagu|next lagu)/i,
+  // Cari/ganti/putar lagu tertanam di lirik: judul diambil sampai
+  // akhir giliran (maks ~8 kata) — "…cari lagu dangdut koplo…".
+  /(?:nadia|nadya|dia)?[\s,]*(?:cari|carikan|ganti|gantikan|putar|putarkan|mainkan)\s+(?:lagu|musik)(?:nya)?(?:\s+(?:jadi|ke|dengan))?\s+\S+(?:\s+\S+){0,7}/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:cari|carikan|ganti)\s+(?:lagu|musik)(?:nya)?\b/i,
+  /(?:nadia|nadya|dia)?[\s,]*(?:lagu berikutnya|ganti lagu|cari lagu lain|next lagu)/i,
 ];
 function extractEmbeddedLiveCommand(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -3650,6 +3675,20 @@ function extractEmbeddedLiveCommand(text) {
     if (m) return m[0].trim();
   }
   return null;
+}
+
+// Ucapan yang jelas ditujukan ke Nadia di tengah musik/lirik:
+// "…[lirik] Nadia, jam berapa sekarang [lirik]…" -> bagian dari nama
+// Nadia sampai akhir. Dipakai untuk meminta model menjawab ulang
+// bila giliran itu ditelan [DIAM] — perintah/pertanyaan UMUM apa pun
+// (kamera, catatan, jadwal, obrolan), bukan hanya musik/volume.
+function extractAddressedSpeech(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const m = /(?:^|\s)(nadia|nadya)[\s,]+(.+)$/i.exec(t);
+  if (!m) return null;
+  const rest = (m[2] || '').trim();
+  if (rest.split(/\s+/).filter(Boolean).length < 2) return null;
+  return 'Nadia, ' + rest;
 }
 
 function liveFinalizeTurn(ws) {
@@ -3732,7 +3771,7 @@ function liveFinalizeTurn(ws) {
       ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
       return;
     }
-    if (!deviceAlreadyUsed && (handleMusicControlCommand(ws, userText) || (embeddedCmd && handleMusicControlCommand(ws, embeddedCmd)) || handleMusicCommand(ws, userText))) {
+    if (!deviceAlreadyUsed && (handleMusicControlCommand(ws, userText) || (embeddedCmd && handleMusicControlCommand(ws, embeddedCmd)) || handleMusicCommand(ws, userText) || (embeddedCmd && handleMusicCommand(ws, embeddedCmd)))) {
       console.log('[live] Perintah musik di Live, sesi tetap hidup:', shownCmdText.slice(0, 40));
       if (shownCmdText) sharedHistory.push({ role: 'user', content: shownCmdText });
       if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
@@ -3759,6 +3798,31 @@ function liveFinalizeTurn(ws) {
     }
     if (lv || cam) console.log('[live] Perintah kamera di Live, sesi tetap hidup:', userText.slice(0, 40));
   }
+  // Giliran ditelan [DIAM] padahal Chandra jelas bicara ke Nadia
+  // (nama disebut) selagi musik jalan / ada perintah tertanam:
+  // jangan hilang — minta model menjawab ucapan itu sekarang lewat
+  // teks (alat kamera/catatan/jadwal/musik tetap bisa dipanggil
+  // model). Sekali per giliran; giliran suntikan ditandai supaya
+  // tidak berputar. Lirik murni tanpa nama Nadia tidak memicu ini.
+  if (diamTurn && userText && !L.reaskedDiamTurn && (ws._musicPlaying || embeddedCmd)) {
+    const addressed = extractAddressedSpeech(userText);
+    if (addressed && L.session && L.active && !L.closedByUser) {
+      L.reaskedDiamTurn = true;
+      console.log('[live] [DIAM] padahal ditujukan ke Nadia di tengah musik — minta jawab ulang:', addressed.slice(0, 60));
+      sharedHistory.push({ role: 'user', content: addressed });
+      if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+      saveHistory(sharedHistory);
+      ws.send(JSON.stringify({ type: 'transcript', text: addressed }));
+      try {
+        const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: addressed }] }] });
+        if (r && r.catch) r.catch(() => {});
+      } catch (_) {}
+      L.deviceContext = null;
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      return;
+    }
+  }
+  if (!diamTurn) L.reaskedDiamTurn = false;
   if (!diamTurn && (userText || modelText)) {
     if (userText) sharedHistory.push({ role: 'user', content: userText });
     if (modelText) sharedHistory.push({ role: 'assistant', content: modelText });
@@ -4463,13 +4527,13 @@ async function googleIdTTS(text) {
 // Heartbeat WS server<->aplikasi: tanpa ini soket idle (mode bangun/
 // diam, jaringan HP/NAT/proxy) putus diam-diam dan aplikasi baru tahu
 // saat kirim berikutnya gagal — terasa "sering menyambung ulang".
-// Server ping tiap 25 detik. Toleransi pong SENGAJA longgar (5 menit):
+// Server ping tiap 12 detik (proxy blitz memutus soket ~50 dtk tanpa frame). Toleransi pong SENGAJA longgar (5 menit):
 // timer aplikasi di HP background/layar mati dibekukan browser, jadi
 // ping JSON bisa telat >75 detik padahal soket sehat — toleransi 75
 // detik dulu menerminasi soket sehat (kode 1006) dan memicu loop
 // "menyambungkan terus". Aplikasi juga ping JSON tiap 20 detik
 // (server balas pong di handler, _lastPongAt ikut diperbarui).
-const WS_HEARTBEAT_MS = parseInt(process.env.NADIA_WS_HEARTBEAT_MS || '25000', 10) || 25000;
+const WS_HEARTBEAT_MS = parseInt(process.env.NADIA_WS_HEARTBEAT_MS || '12000', 10) || 12000;
 const WS_PONG_TIMEOUT_MS = parseInt(process.env.NADIA_WS_PONG_TIMEOUT_MS || '300000', 10) || 300000;
 const wsHeartbeatTimer = setInterval(() => {
   for (const client of wss.clients) {
@@ -4489,6 +4553,7 @@ wss.on('connection', (ws, req) => {
     const cid = q.get('cid') || '';
     if (/^[A-Za-z0-9-]{8,64}$/.test(cid)) ws._clientId = cid;
     const tab = q.get('tab') || '';
+    ws._appVer = parseInt(q.get('v') || '0', 10) || 0;
     if (/^[A-Za-z0-9-]{8,64}$/.test(tab)) ws._tabId = tab;
   } catch (_) {}
   if (ws._clientId) {
@@ -4496,7 +4561,19 @@ wss.on('connection', (ws, req) => {
     if (existing && !existing.closedByUser) {
       const oldOwner = existing.ownerWs;
       const oldOpen = Boolean(oldOwner && oldOwner !== ws && oldOwner.readyState === 1);
-      if (oldOpen && oldOwner._tabId !== ws._tabId) {
+      if (oldOpen && oldOwner._tabId !== ws._tabId && (ws._appVer || 0) > (oldOwner._appVer || 0)) {
+        // Tab versi aplikasi LEBIH BARU menang atas tab versi lama yang
+        // masih terbuka (tab lama tidak boleh menahan/merebut Live dan
+        // memicu putus-sambung): tab lama ditutup 4001 -> siaga diam.
+        console.log('[live] Tab versi baru mengambil alih dari tab versi lama');
+        if (oldOwner._live === existing) oldOwner._live = null;
+        existing.ownerWs = ws;
+        existing.detachedAt = 0;
+        if (existing.reattachTimer) { clearTimeout(existing.reattachTimer); existing.reattachTimer = null; }
+        if (existing.deviceContext) existing.deviceContext.ws = ws;
+        ws._live = existing;
+        try { oldOwner.close(4001, 'digantikan versi aplikasi baru'); } catch (_) {}
+      } else if (oldOpen && oldOwner._tabId !== ws._tabId) {
         // Tab lain masih terbuka dan memegang Live: JANGAN rebut di
         // sini. Soket tab ini tetap tersambung (catatan/jadwal/dll
         // jalan), Live-nya siaga lewat live_elsewhere saat live_start.
@@ -4546,6 +4623,11 @@ wss.on('connection', (ws, req) => {
         // Aplikasi melapor persen volume slidernya (saat tersambung +
         // tiap digeser manual) supaya perintah suara berikutnya dan
         // konfirmasi persennya persis.
+        if (msg.type === 'music_state') {
+          ws._musicPlaying = Boolean(msg.playing);
+          ws._musicQueue = Boolean(msg.queue);
+          return;
+        }
         if (msg.type === 'volume_state' && isFinite(Number(msg.percent))) {
           ws._volumePct = Math.min(150, Math.max(0, Math.round(Number(msg.percent))));
           return;
