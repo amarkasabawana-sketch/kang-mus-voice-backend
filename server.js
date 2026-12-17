@@ -2454,6 +2454,11 @@ async function sendDirectMusic(ws, query, silent) {
   const videos = await searchYouTubeVideos(query);
   if (!ws || ws.readyState !== 1) return null;
   if (videos.length) {
+    // Musik BARU diperintah, belum terbukti bunyi: jangan klaim
+    // main dulu (gerbang lirik menunggu laporan audible aplikasi).
+    ws._musicPendingAt = Date.now();
+    ws._musicAudible = false;
+    ws._musicAudibleAt = 0;
     ws.send(JSON.stringify({ type: 'play_music', query, videos, silent: Boolean(silent),
       text: 'Memutar dari YouTube: ' + (videos[0].title || query) }));
     console.log('[musik] Putar langsung:', query, '->', videos[0].videoId);
@@ -2594,7 +2599,7 @@ async function executeDeviceTool(name, args, ctx) {
       // di server, tidak menunggu laporan aplikasi — ucapan Chandra
       // berikutnya tidak boleh dibuang sebagai lirik/gema (keluhan
       // 2026-12-17: sesudah berhenti musik Nusa diam tidak merespon).
-      if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; }
+      if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; ws._musicAudible = false; ws._musicPendingAt = 0; }
       const label = { pause: 'dijeda', resume: 'dilanjutkan', stop: 'dihentikan', next: 'diganti lagu berikutnya' }[action];
       return done(`Musik di aplikasi sudah ${label}. Akui sangat singkat dan hangat.`);
     }
@@ -3300,7 +3305,7 @@ function handleMusicControlCommand(ws, text) {
   // (log 2026-12-17 05:57: dieksekusi control_music DAN tidur sekaligus).
   if (action === 'stop' && !/musik|lagu/i.test(t) && !ws._musicPlaying) return false;
   ws.send(JSON.stringify({ type: 'music_control', action }));
-  if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; }
+  if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; ws._musicAudible = false; ws._musicPendingAt = 0; }
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
   console.log('[musik] Kontrol:', action);
   return true;
@@ -4147,14 +4152,25 @@ function speechWords(text) {
 }
 function isEchoOfNusa(L, text) {
   const w = speechWords(text);
-  if (w.length < 3 || !L || !Array.isArray(L.recentModelTexts)) return false;
+  if (w.length < 2 || !L) return false;
   const now = Date.now();
-  for (const r of L.recentModelTexts) {
+  // Teks yang SEDANG diucapkan giliran ini ikut dibandingkan (dulu
+  // hanya teks giliran selesai): gema pengakuan musik "Siap, saya
+  // putarkan…" masuk mic selagi kalimat itu belum difinalisasi,
+  // jadi tidak pernah dikenali dan memicu flush beruntun
+  // (log 2026-12-17 18:43-18:45, 10 flush/2 menit).
+  const candidates = [];
+  if (L.modelText) candidates.push({ text: L.modelText, at: L.lastModelAudioAt || now });
+  if (Array.isArray(L.recentModelTexts)) candidates.push(...L.recentModelTexts);
+  for (const r of candidates) {
     if (now - r.at > 45000) continue;
     const rw = speechWords(r.text);
-    if (rw.length < 3) continue;
+    if (rw.length < 2) continue;
     const set = new Set(rw);
     const matched = w.filter((x) => set.has(x)).length;
+    // Potongan gema pendek (2 kata, mis. "siap saya") cukup bila
+    // semua katanya kata Nusa dan audionya baru saja keluar.
+    if (matched >= 2 && matched === w.length && now - r.at < 10000) return true;
     if (matched >= 3 && matched / Math.min(w.length, rw.length) >= 0.6) return true;
   }
   return false;
@@ -4198,6 +4214,26 @@ function liveGateActive(ws, L) {
 function musicPlayingNow(ws) {
   return Boolean(ws._musicPlaying || (ws._musicPlayingUntil && Date.now() < ws._musicPlayingUntil));
 }
+// Gerbang lirik hanya aktif bila musik BENAR-BENAR terdengar:
+// aplikasi melaporkan pemutar maju (audible) dan masa tenggang
+// awal lewat. Dulu state "playing" diklaim sejak perintah putar,
+// padahal musik belum/tidak bunyi — pengakuan Nusa sendiri lalu
+// diklasifikasikan lirik/gema di tengah musik dan memicu flush
+// beruntun (log 2026-12-17 18:43-18:45). Selama belum terdengar,
+// musik dibiarkan mulai bunyi dan ucapan dinilai normal.
+// Ucapan masuk BARU sejak Nusa mulai bicara giliran ini: perintah
+// lama yang memicu jawaban (mis. "putar dj thailand") bukan selaan,
+// jadi tidak boleh membuat interupsi gema dianggap Chandra.
+function newSpeechSinceSpeaking(L) {
+  const full = String((L && L.userText) || '');
+  const base = String((L && L.userTextAtSpeakStart) || '');
+  return base && full.startsWith(base) ? full.slice(base.length).trim() : full.trim();
+}
+function musicLyricGateNow(ws) {
+  if (!ws._musicPlaying || !ws._musicAudible) return false;
+  if (ws._musicAudibleAt && Date.now() - ws._musicAudibleAt < 4000) return false;
+  return true;
+}
 // Latensi (Chandra 2026-12-16 13:41 "responnya lambat"): jawaban
 // TIDAK lagi ditahan sampai akhir giliran hanya karena gerbang
 // aktif (jendela gema 6 detik setelah Nusa bicara menahan hampir
@@ -4212,15 +4248,15 @@ function liveGateProvenDrop(ws, L) {
   const userText = (L.userText || '').trim();
   if (!userText) return false; // belum ada bukti apa-apa: alirkan
   if (isEchoOfNusa(L, userText)) return true;
-  if (musicPlayingNow(ws) && !isAddressedToNusa(userText, ws)) return true;
+  if (musicLyricGateNow(ws) && !isAddressedToNusa(userText, ws)) return true;
   return false;
 }
 function liveGateDrop(ws, L, userText, modelText) {
   if (!userText && !modelText) return false;
   if (userText && isEchoOfNusa(L, userText)) return true; // gema suara sendiri
   const now = Date.now();
-  const music = Boolean(ws._musicPlaying || (ws._musicPlayingUntil && now < ws._musicPlayingUntil));
-  if (!music) return false; // jendela gema hanya menahan; bukan gema = lolos
+  const music = musicLyricGateNow(ws);
+  if (!music) return false; // musik belum terdengar/jendela gema: bukan gema = lolos
   if (userText && isAddressedToNusa(userText, ws)) return false;
   return true; // musik jalan + bukan ditujukan ke Nusa = lirik/gema
 }
@@ -4266,6 +4302,7 @@ function sendLiveAudioOut(ws, base64Data) {
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
+  if (L.pendingInterrupt) { clearTimeout(L.pendingInterrupt.timer); L.pendingInterrupt = null; }
   L.turnSeq = (L.turnSeq || 0) + 1;
   const userText = correctUserTranscript(L.userText || '');
   let modelText = correctKnownNames((L.modelText || '').trim(), userText);
@@ -4299,7 +4336,9 @@ function liveFinalizeTurn(ws) {
   // dijalankan lagi di sini, supaya perintah yang sama tidak dieksekusi
   // dua kali. Alat keluarga kamera tidak pernah sampai ke sini: sesinya
   // tetap hidup dan gilirannya difinalisasi normal di bawah.
-  if (!diamTurn && !refusalTurn && modelText && !gateDrop) rememberModelText(L, modelText);
+  // Teks Nusa tetap diingat walau gilirannya dibuang gate: gema
+  // pengakuan itulah yang harus dikenali di giliran berikutnya.
+  if (!diamTurn && !refusalTurn && modelText) rememberModelText(L, modelText);
   if (gateDrop) {
     L.deviceContext = null;
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
@@ -4684,10 +4723,10 @@ function handleLiveMessage(ws, msg) {
       // masuk bisa telat dari tool call, jadi tunggu sebentar lalu
       // nilai. Di luar musik (termasuk jendela gema setelah Nusa
       // bicara) alat jalan segera tanpa tunggu 700 ms.
-      if ((musicPlayingNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall) {
+      if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall) {
         await new Promise((r) => setTimeout(r, 700));
       }
-      if ((musicPlayingNow(ws) && !isAddressedToNusa(L.userText)) ||
+      if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) ||
           (standbyAtCall && ((L.turnSeq || 0) !== turnSeqAtCall || !isWakeCall(L.userText)))) {
         console.log('[gate] Alat dari lirik/gema/siaga ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
         try {
@@ -4755,11 +4794,34 @@ function handleLiveMessage(ws, msg) {
     // dibuang sebagai "gema". Sekarang hanya interupsi yang TERBUKTI
     // gema suara Nusa sendiri, atau lirik terbukti selagi musik,
     // yang tidak flush. Transkrip kosong/telat = potongan Chandra.
-    const echoInterrupt = isEchoOfNusa(L, L.userText) ||
-      (musicPlayingNow(ws) && (L.userText || '').trim() && !isAddressedToNusa(L.userText, ws));
+    const newSpeech = newSpeechSinceSpeaking(L);
+    const echoInterrupt = isEchoOfNusa(L, newSpeech) || isEchoOfNusa(L, L.userText) && speechWords(newSpeech).length >= 2 ||
+      (musicLyricGateNow(ws) && newSpeech && !isAddressedToNusa(newSpeech, ws));
     if (echoInterrupt) {
       console.log('[gate] Interupsi lirik/gema diabaikan — playback Nusa tidak di-flush');
       liveFinalizeTurn(ws);
+      return;
+    }
+    // Interupsi tiba SEBELUM transkripnya (kasus speaker Bluetooth
+    // dekat mic, log 2026-12-17 18:43-18:45): selagi Nusa bicara,
+    // transkrip kosong belum membuktikan siapa yang menyela — bisa
+    // gema suaranya sendiri dari speaker. Tunda keputusan flush
+    // sebentar menunggu transkrip masuk: terbukti gema/lirik ->
+    // tidak flush; terbukti Chandra -> flush saat itu juga;
+    // tidak ada transkrip sama sekali -> gema/derau, tidak flush.
+    // Selaan jelas Chandra (kata ditujukan) tetap flush seketika,
+    // dan barge-in lokal aplikasi tetap memotong suara keras.
+    const modelSpeakingNow = L.speaking || (L.lastModelAudioAt && Date.now() - L.lastModelAudioAt < 3000);
+    if (modelSpeakingNow && speechWords(newSpeech).length < 3 && !isAddressedToNusa(newSpeech, ws) && !L.pendingInterrupt) {
+      L.pendingInterrupt = {
+        timer: setTimeout(() => {
+          L.pendingInterrupt = null;
+          if (ws._live !== L) return;
+          console.log('[gate] Interupsi tanpa transkrip selagi Nusa bicara — dianggap gema, playback tidak di-flush');
+          liveFinalizeTurn(ws);
+        }, 800),
+      };
+      if (L.pendingInterrupt.timer.unref) L.pendingInterrupt.timer.unref();
       return;
     }
     ws.send(JSON.stringify({ type: 'live_interrupt' }));
@@ -4768,8 +4830,10 @@ function handleLiveMessage(ws, msg) {
     return;
   }
   if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
+    if (L.pendingInterrupt) { clearTimeout(L.pendingInterrupt.timer); L.pendingInterrupt = null; }
     for (const part of sc.modelTurn.parts) {
       if (part.inlineData && part.inlineData.data) {
+        if (!L.speaking) L.userTextAtSpeakStart = L.userText || '';
         L.lastModelAudioAt = Date.now();
         if (!L.diamFlushed && (couldBeDiamMarker(L.modelText || '') ||
             couldBeGenericRefusal(L.modelText || '') ||
@@ -4796,6 +4860,23 @@ function handleLiveMessage(ws, msg) {
     const incoming = sc.inputTranscription.text;
     const existing = (L.userText || '').trim().toLowerCase();
     if (!(existing && incoming.trim().toLowerCase() === existing)) L.userText += incoming;
+    // Keputusan flush yang ditunda (interupsi sebelum transkrip):
+    // transkrip sekarang membuktikan siapa yang menyela.
+    if (L.pendingInterrupt && speechWords(newSpeechSinceSpeaking(L)).length >= 2) {
+      clearTimeout(L.pendingInterrupt.timer);
+      L.pendingInterrupt = null;
+      const ns = newSpeechSinceSpeaking(L);
+      const echoNow = isEchoOfNusa(L, ns) ||
+        (musicLyricGateNow(ws) && !isAddressedToNusa(ns, ws));
+      if (echoNow) {
+        console.log('[gate] Interupsi lirik/gema diabaikan — playback Nusa tidak di-flush');
+      } else {
+        ws.send(JSON.stringify({ type: 'live_interrupt' }));
+        console.log('[live] Diinterupsi — playback di-flush, giliran parsial disimpan');
+      }
+      liveFinalizeTurn(ws);
+      return;
+    }
     // Ucapan terbukti ditujukan ke Nusa: lepas jawaban yang ditahan.
     if (!L.diamFlushed && isAddressedToNusa(L.userText) && !(nusaStandby(ws, L) && !isWakeCall(L.userText)) && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
   }
@@ -5489,6 +5570,23 @@ wss.on('connection', (ws, req) => {
         if (msg.type === 'music_state') {
           ws._musicPlaying = Boolean(msg.playing);
           ws._musicQueue = Boolean(msg.queue);
+          // audible = pemutar aplikasi benar-benar maju (currentTime
+          // berjalan), bukan sekadar diperintah main. Tanpa bukti
+          // itu gerbang lirik tidak aktif dan klaim main gugur
+          // sesudah masa tunggu — musik tidak boleh diklaim jalan
+          // bila belum ada audio (log 2026-12-17 18:43-18:45).
+          if (msg.playing && msg.audible === true) {
+            if (!ws._musicAudible) { ws._musicAudibleAt = Date.now(); console.log('[musik] Musik terbukti bunyi di aplikasi'); }
+            ws._musicAudible = true;
+            ws._musicPendingAt = 0;
+          } else if (!msg.playing) {
+            ws._musicAudible = false;
+          } else if (ws._musicPendingAt && Date.now() - ws._musicPendingAt > 15000) {
+            console.log('[musik] Musik diperintah tapi belum terdengar — klaim main digugurkan');
+            ws._musicPlaying = false;
+            ws._musicPlayingUntil = 0;
+            ws._musicPendingAt = 0;
+          }
           if (msg.stopped) {
             // Musik DITUTUP (manual di aplikasi / perintah berhenti):
             // gerbang lirik direset seketika, TANPA ekor 8 detik —
@@ -5497,6 +5595,8 @@ wss.on('connection', (ws, req) => {
             ws._musicPlaying = false;
             ws._musicPlayingUntil = 0;
             ws._musicQueue = false;
+            ws._musicAudible = false;
+            ws._musicPendingAt = 0;
           } else if (msg.playing) ws._musicPlayingUntil = Date.now() + 15000;
           // Jeda sesaat (bukan tutup): gerbang tetap aktif sebentar
           // supaya gema tidak lolos.
