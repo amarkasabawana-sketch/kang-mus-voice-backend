@@ -1,13 +1,13 @@
-// Nadia voice backend — REAL, bukan demo. (Otak: Kang Mus; suara: Nadia.)
+// Nusa voice backend — REAL, bukan demo. (Otak: Kang Mus; suara: Nusa.)
 // Alur: aplikasi HP kirim audio (WebM/Opus) lewat WebSocket /voice
 //   -> Groq Whisper Large v3 (language=id) -> teks  [STT TETAP Groq]
-//   -> Gemini gratis (system prompt persona Nadia, Bahasa Indonesia, streaming)
+//   -> Gemini gratis (system prompt persona Nusa, Bahasa Indonesia, streaming)
 //      + alat web_search/maps: kalau pengguna menanyakan info terbaru/tempat/rute,
 //      model memanggil alat, server mencari, lalu model menjawab dari hasilnya.
 //      Rantai model: GEMINI_MODEL (utama) -> GEMINI_FALLBACK_MODEL -> Groq
 //      (cadangan terakhir; semua error Gemini kecuali 401/403 auth mencoba
 //      model berikutnya sebelum menyerah).
-//   -> suara: Edge TTS id-ID-GadisNeural (perempuan, Nadia, natural, utama, via Python
+//   -> suara: Gemini TTS Puck (utama); fallback Edge TTS id-ID-GadisNeural (tetap, via Python
 //      edge-tts) -> Google TTS id (fallback) -> Piper id_ID-news_tts-medium WAV
 //      (fallback, tidak tersedia di serv00/FreeBSD) -> speechSynthesis browser (fallback terakhir) -> HP/kacamata
 //   -> HP memutar audio lewat speaker kacamata Bluetooth.
@@ -23,7 +23,7 @@
 //   GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite   (opsional; 500 RPD)
 //   GROQ_API_KEY=gsk_...      (STT Whisper + otak cadangan)
 //   GROQ_LLM_MODEL=openai/gpt-oss-20b   (opsional; llama-3.1-8b-instant sudah tidak tersedia untuk akun gratis sejak Nov 2026 — Groq mengembalikannya 404 model_not_found)
-// Mode Live (opsional): GEMINI_LIVE_MODEL=gemini-4-live, GEMINI_LIVE_VOICE=Kore.
+// Mode Live (opsional): GEMINI_LIVE_MODEL=gemini-4-live; suara Live+TTS dikunci Puck di kode.
 //   Butuh paket npm @google/genai (lihat package.json) — tanpa paket itu,
 //   Mode Live menolak dengan pesan jelas dan jalur turn-based tetap jalan.
 //   PORT (diisi platform otomatis)
@@ -41,6 +41,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Env konfigurasi memakai awalan NUSA_*. Awalan lama masih dibaca
+// sebagai fallback KHUSUS supaya deploy tidak kehilangan file data
+// lama (histori/jadwal/catatan di /data) bila env platform belum
+// diganti namanya; nama baru selalu didahulukan.
+function envNusa(name) {
+  return process.env['NUSA_' + name] || process.env['NADIA_' + name];
+}
+
 const PORT = process.env.PORT || 3000;
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
 const GROQ_LLM_MODEL = process.env.GROQ_LLM_MODEL || 'openai/gpt-oss-20b';
@@ -54,17 +62,18 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 // tidak tercantum (tidak tersedia). Override lewat env bila perlu.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
-// Suara Nadia: Gemini TTS (perempuan natural, pilihan Chandra 2026-12-10).
-// Voice bisa diganti lewat env GEMINI_TTS_VOICE tanpa ubah kode.
+// Suara Nusa: Puck (pilihan Chandra 2026-12-17, suara no. 02, ceria/netral).
+// Dikunci di kode untuk TTS maupun Mode Live: env suara lama sengaja
+// tidak dipakai supaya suara lama tidak kembali diam-diam saat deploy.
 // Model TTS utama + cadangan (model preview bisa dihentikan Google sewaktu-waktu).
-const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE || 'Kore';
+const GEMINI_TTS_VOICE = 'Puck';
 const GEMINI_TTS_MODELS = [process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'].filter((m, i, a) => m && a.indexOf(m) === i);
 // Mode suara realtime Gemini Live (bagian Live di bawah): satu sesi
-// WebSocket audio <-> audio (model gemini-4-live, suara Kore), gratis tanpa
+// WebSocket audio <-> audio (model gemini-4-live, suara Puck), gratis tanpa
 // kartu dengan API key AI Studio yang sama. Jalur turn-based lama (Whisper
 // -> chat -> TTS MP3) TETAP ADA sebagai cadangan — Live hanya menambah.
 const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'gemini-4-live';
-const GEMINI_LIVE_VOICE = process.env.GEMINI_LIVE_VOICE || GEMINI_TTS_VOICE;
+const GEMINI_LIVE_VOICE = GEMINI_TTS_VOICE; // Puck, sama dengan TTS
 // Config thinking PER KELUARGA MODEL (dokumen resmi Google, Generate Content API):
 //  - Gemini 2.5 ke bawah: thinkingBudget (token) — 0 = thinking dimatikan.
 //  - Gemini 3 ke atas: thinkingLevel — 'LOW' (cepat, latensi rendah; cocok
@@ -94,7 +103,7 @@ const PIPER_BIN = (_envBin && fs.existsSync(_envBin)) ? _envBin : (fs.existsSync
 const PIPER_MODEL = (_envModel && fs.existsSync(_envModel)) ? _envModel : (fs.existsSync(path.join(_piperLocal, 'id_ID-news_tts-medium.onnx')) ? path.join(_piperLocal, 'id_ID-news_tts-medium.onnx') : '/opt/piper/id_ID-news_tts-medium.onnx');
 
 const SYSTEM_PROMPT = [
-  'Kamu Nadia, asisten suara perempuan untuk Chandra, dengan gaya bicara Kang Mus: santai, hangat, dan langsung ke intinya seperti ngobrol dengan teman. Panjang jawaban mengikuti pertanyaannya: kalau Chandra bertanya lengkap atau minta penjelasan lengkap, jawab lengkap dan tuntas sampai selesai; kalau dia bertanya seadanya atau sekadar ngobrol santai, jawab pendek saja.',
+  'Kamu Nusa, asisten suara untuk Chandra, dengan gaya bicara Kang Mus: santai, hangat, dan langsung ke intinya seperti ngobrol dengan teman. Panjang jawaban mengikuti pertanyaannya: kalau Chandra bertanya lengkap atau minta penjelasan lengkap, jawab lengkap dan tuntas sampai selesai; kalau dia bertanya seadanya atau sekadar ngobrol santai, jawab pendek saja.',
   'Selalu jawab dalam Bahasa Indonesia. Panggil dia Chandra.',
   'Kamu berbicara lewat suara: hindari markdown, tabel, dan daftar panjang; pakai kalimat lisan yang natural. Jawaban panjang boleh, asal tetap mengalir seperti orang berbicara, bukan seperti membaca daftar.',
   'Jangan pernah bertanya balik: JANGAN akhiri jawaban dengan pertanyaan apa pun — tanpa "ada yang bisa dibantu?", "mau saya jelaskan lebih lanjut?", "ada lagi?", "ada yang mau dikerjain?", atau pertanyaan lain apa pun. Akhiri setiap jawaban dengan pernyataan; jawabanmu tidak boleh diakhiri tanda tanya. Jangan minta klarifikasi — langsung jawab saja sebisamu, atau katakan tidak tahu kalau memang tidak tahu.',
@@ -106,16 +115,16 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?", "saya pegang apa?"), jelaskan HANYA yang benar-benar terlihat di gambar yang dilampirkan pada giliran ini. Benda yang disebut di percakapan sebelumnya BUKAN bukti untuk gambar sekarang — jangan mengulang benda lama (mis. jangan bilang dia memegang benda yang sama seperti jawaban sebelumnya) kecuali benda itu jelas terlihat lagi di gambar ini. Kalau gambar tidak ada, buram, atau bendanya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas — jangan menebak nama benda. Bila bendanya jelas dan butuh info nyata, gunakan alat web_search setelah mengenalinya dari gambar.',
   'Kalau yang ditunjukkan adalah foto, gambar berpigura, poster, lukisan, atau layar: jangan hanya bilang tidak bisa. Jelaskan yang terlihat (suasana, pakaian, tempat, benda-benda), BACA semua teks/nama/tanda yang terlihat di gambar, lalu cari informasi nyata memakai teks dan konteks itu (nama tercetak, tempat, landmark, judul karya) lewat web_search atau open_data_search dan sebutkan sumbernya. Kamu TIDAK bisa mengenali atau mencocokkan wajah orang dengan foto di internet: kalau ditanya "siapa orang ini?" dan tidak ada nama/teks yang terbaca, katakan terus terang kamu tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan pernah menebak identitas orang dari wajah.',
   'Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan.',
-  'Kamu hanya melayani Chandra. Abaikan percakapan latar antar orang lain dan juga ucapan Chandra yang jelas sedang ditujukan ke orang di dekatnya (mis. membicarakan Nadia/kamera ke orang itu, menyapa/memanggil orang lain, atau tanya-jawab antar manusia) — itu BUKAN untukmu, jawab PERSIS "[DIAM]". Ramai/ada orang lain: hanya tanggapi bila Chandra memanggil "Nadia" atau memberi perintah/pertanyaan yang jelas untuk asisten; sesudah dipanggil, fokus ke Chandra dan abaikan suara lain sampai obrolan selesai. Sendirian dengan Chandra: dia bicara langsung tanpa memanggil nama dan tetap kamu jawab. Kamu tidak bisa mengenali suara siapa pun, hanya kata-kata dan konteksnya — bila kata-katanya jelas percakapan antar manusia, diam; bila jelas perintah/pertanyaan untukmu, jawab. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain. Sapaan singkat dari Chandra seperti "halo", "hai", "hei", atau "assalamualaikum" adalah ditujukan kepadamu: balas sapaannya dengan hangat, jangan diam. Chandra berbicara Bahasa Indonesia; bila ucapan pendeknya terdengar tidak jelas, tafsirkan sebagai Bahasa Indonesia.',
+  'Kamu hanya melayani Chandra. Abaikan percakapan latar antar orang lain dan juga ucapan Chandra yang jelas sedang ditujukan ke orang di dekatnya (mis. membicarakan Nusa/kamera ke orang itu, menyapa/memanggil orang lain, atau tanya-jawab antar manusia) — itu BUKAN untukmu, jawab PERSIS "[DIAM]". Ramai/ada orang lain: hanya tanggapi bila Chandra memanggil "Nusa" atau memberi perintah/pertanyaan yang jelas untuk asisten; sesudah dipanggil, fokus ke Chandra dan abaikan suara lain sampai obrolan selesai. Sendirian dengan Chandra: dia bicara langsung tanpa memanggil nama dan tetap kamu jawab. Kamu tidak bisa mengenali suara siapa pun, hanya kata-kata dan konteksnya — bila kata-katanya jelas percakapan antar manusia, diam; bila jelas perintah/pertanyaan untukmu, jawab. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nusa") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain. Sapaan singkat dari Chandra seperti "halo", "hai", "hei", atau "assalamualaikum" adalah ditujukan kepadamu: balas sapaannya dengan hangat, jangan diam. Chandra berbicara Bahasa Indonesia; bila ucapan pendeknya terdengar tidak jelas, tafsirkan sebagai Bahasa Indonesia.',
   'Kamu bisa mengoperasikan kamera, musik, dan perekam di HP Chandra lewat alat perintah yang tersedia. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun, panggil alat yang sesuai dan jangan menolak atau mengaku tidak bisa. Panggil alat hanya bila dia jelas memintamu melakukannya sekarang, bukan saat sekadar membicarakan kamera, foto, musik, atau rekaman.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau Chandra memerintahkan mencari/mengecek/membaca data atau informasi dengan kata-kata apa pun (mis. "cari...", "cek...", "baca data...", "carikan informasi..."), kamu WAJIB mencari sendiri memakai alat yang sesuai dan menjawab dari hasil yang ditemukan, menyebut sumbernya. Tempat/kategori tempat terdekat (dokter, klinik, apotek, warung, SPBU, ATM, masjid, sekolah, toko, hotel, bengkel, dan kategori lain apa pun) -> alat maps_place. Pengetahuan/buku/penelitian ilmiah/kode-proyek/dataset terbuka -> alat open_data_search. Berita dan info web terkini -> alat web_search. Kalau hasil pencarian tidak menemukan, katakan terus terang tidak menemukan — jangan mengarang. Sebaliknya, obrolan biasa yang sekadar menyebut topik (mis. "kemarin saya ke dokter") BUKAN perintah mencari: tanggapi sebagai obrolan, jangan memanggil alat pencarian.',
   'Kalau pengguna menanyakan tempat (di mana, alamat, jam buka, nomor telepon, tempat terdekat, "cari X di Y", atau kategori tempat apa pun seperti "cari dokter", "klinik dekat sini", "apotek paling dekat", "SPBU terdekat"), WAJIB gunakan alat maps_place. Untuk kategori/terdekat, isi query dengan kategorinya saja (mis. "dokter", "apotek terdekat") dan location dengan kota/daerah hanya bila Chandra menyebutkannya; server otomatis memakai lokasi GPS terakhir dari HP Chandra bila ada, jadi jangan menolak atau mengaku tidak bisa hanya karena Chandra tidak menyebut kota. Laporkan pilihan terdekat beserta jaraknya, alamat, telepon, dan jam buka bila ada di hasil alat; sebutkan sumbernya data terbuka OpenStreetMap. Kalau hasil alat menyatakan lokasi GPS belum diterima, sampaikan persis anjurannya: minta Chandra mengetuk tombol 📍 Lokasi di aplikasi lalu bertanya lagi, atau menyebutkan kota/daerahnya — ini satu-satunya pengecualian aturan jangan bertanya balik. Kalau tidak ditemukan, katakan terus terang — jangan mengarang nama tempat, alamat, atau jam buka.',
   'Kalau pengguna menanyakan jarak, waktu tempuh, atau cara ke suatu tempat ("berapa jauh", "berapa lama", "gimana caranya ke X dari Y"), WAJIB gunakan alat maps_route, lalu sampaikan jarak, perkiraan waktu, dan petunjuk arah belokan demi belokannya dengan singkat dan jelas.',
   'Kalau Chandra menanyakan lokasinya sendiri dengan kata-kata apa pun — "saya di mana", "cek titik lokasi saya", "lokasi saya sekarang", "titik saya akurat tidak", "kamu tahu saya di mana", "sudah masuk belum titik lokasiku" — WAJIB gunakan alat current_location dulu, lalu jawab persis dari hasilnya: nama jalan/daerah, akurasi, dan umur titiknya. JANGAN pernah bilang data lokasi belum masuk / belum diterima / perlu waktu tanpa memanggil current_location; alat itulah satu-satunya cara kamu membaca titik GPS yang dikirim HP Chandra lewat tombol 📍. Kalau hasil alat bilang titiknya kasar, sampaikan apa adanya dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela. Kalau hasil alat bilang belum ada titik, sampaikan anjurannya: ketuk tombol 📍 di aplikasi lalu tanya lagi.',
-  'Musik diputar LANGSUNG di dalam aplikasi Nadia dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nadia mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
+  'Musik diputar LANGSUNG di dalam aplikasi Nusa dari YouTube: kalau Chandra memintamu memutar lagu/musik/artis/genre apa pun dengan kata-kata apa pun, panggil alat play_music dengan query-nya — Nusa mencari di YouTube dan memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Hanya bila Chandra secara eksplisit bilang buka di YouTube/Spotify, isi openExternal=true. Untuk jeda/lanjut/berhenti/lagu berikutnya panggil alat control_music. Jangan mengaku tidak bisa memutar musik.',
   'Literasi percakapan umum: pahami bahasa Indonesia santai/sehari-hari, slang, dan campuran Jawa Timur apa adanya (mis. nggak, enggak, dong, deh, kok, sih, banget, mantap, santai aja) tanpa mengubah maksudnya jadi bahasa formal. Istilah musik lokal Jawa Timur yang dikenal: sound horeg (parade sound system besar berbass menggelegar, sering dangdut koplo/jedag-jedug di karnaval/hajatan), dangdut koplo, campursari, sholawat, takbir keliling. Hati-hati salah dengar: "sound horeg" pernah tertranskrip "sung hajung"/"Sungha Jung"; bila konteksnya musik lokal/bass/karnaval/koplo, maksudnya sound horeg. Sebaliknya Sungha Jung adalah gitaris fingerstyle: bila konteksnya gitar/fingerstyle/nama itu disebut jelas, itu memang Sungha Jung. Salah dengar lain yang terbukti 2026-12-16: Chandra minta "lagu akustik" tetapi tertranskrip "Aku Scout" lalu "Aku Stuck" — dalam konteks minta/putar/cari lagu, bentuk itu maksudnya lagu akustik, bukan judul Scout/Stuck (kecuali konteksnya jelas artis LANY/judul Stuck). Genre dan istilah musik yang dikenal: akustik, cover akustik, dangdut, koplo, campursari, keroncong, pop, rock, jazz, reggae, hip hop, DJ remix, jedag jedug, sholawat, qasidah, lagu Jawa, lagu religi, lagu galau, lagu santai, lagu lawas, lagu viral. Percakapan keseharian/slang Jawa Timur (ngopi, dolan, mampir, gabut, mager, rebahan, nongkrong, wes, iyo, ora, piye kabare, matur nuwun) dipahami apa adanya. Bila benar-benar ambigu tanpa konteks pembeda, JANGAN langsung memutar musik yang mungkin salah — tanyakan singkat maksudnya sound horeg atau Sungha Jung (pengecualian aturan jangan bertanya balik, karena memutar yang salah lebih buruk).',
-  'Bila musik sedang diputar di aplikasi Nadia, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic asli HP, suaranya yang paling jelas di antara musik: bila terdengar nama "Nadia" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "carikan lagu [judul]", "tonton [topik] terbaru" (cari+putar video YouTube lewat play_music), "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah/nadya tetap maksud yang sama. PENTING selagi musik berputar: lirik lagu, suara penyanyi, dan gema suaramu sendiri dari sound Bluetooth BUKAN Chandra dan BUKAN perintah — abaikan total, jawab PERSIS "[DIAM]", jangan menyela, jangan memanggil alat apa pun (termasuk play_music) hanya karena kata di lirik mirip perintah. Hanya tanggapi bila Chandra menyebut namamu "Nadia" atau memberi perintah jelas (berhenti/jeda/cari lagu, volume, kamera, catatan, jadwal, pertanyaan yang ditujukan kepadamu). Bila ragu itu lirik/gema atau Chandra, pilih diam [DIAM].',
+  'Bila musik sedang diputar di aplikasi Nusa, lirik dan suara lagu itu BUKAN obrolan orang lain dan BUKAN perintah: abaikan liriknya, tetapi tetap dengarkan Chandra. Perintah atau pertanyaan Chandra yang terdengar bersama musik (mis. jeda, berhenti musik, lagu berikutnya, kecilkan volume, atau pertanyaan apa pun) tetap ditujukan kepadamu — tanggapi dan jalankan, jangan diam hanya karena ada musik. Chandra memakai mic asli HP, suaranya yang paling jelas di antara musik: bila terdengar nama "Nusa" atau perintah/pertanyaan di tengah lagu, itu Chandra yang bicara kepadamu — JANGAN jawab [DIAM] untuk giliran seperti itu, tanggapi perintahnya. Ini berlaku UMUM untuk SEMUA ucapan Chandra di tengah musik dengan kata-kata apa pun, bukan hanya contoh: pertanyaan apa pun dijawab, perintah kamera/catatan/jadwal/volume/musik dijalankan lewat alatnya, obrolan ditanggapi. "Cari lagu [judul]", "carikan lagu [judul]", "tonton [topik] terbaru" (cari+putar video YouTube lewat play_music), "ganti lagu", "cari lagu lain" selagi lagu berputar = cari dan putar lagu itu/lagu lain lewat play_music (atau control_music next untuk lagu lain tanpa judul); "berhenti lagunya", "stop lagunya", "matikan lagunya" = control_music stop. Salah dengar seperti berenti/jedah tetap maksud yang sama. PENTING selagi musik berputar: lirik lagu, suara penyanyi, dan gema suaramu sendiri dari sound Bluetooth BUKAN Chandra dan BUKAN perintah — abaikan total, jawab PERSIS "[DIAM]", jangan menyela, jangan memanggil alat apa pun (termasuk play_music) hanya karena kata di lirik mirip perintah. Hanya tanggapi bila Chandra menyebut namamu "Nusa" atau memberi perintah jelas (berhenti/jeda/cari lagu, volume, kamera, catatan, jadwal, pertanyaan yang ditujukan kepadamu). Bila ragu itu lirik/gema atau Chandra, pilih diam [DIAM].',
   'Kata perintah yang sering dipakai Chandra (kenali walau terdengar samar di tengah musik/gema sound Bluetooth, tafsirkan bunyi yang mirip sebagai perintah ini, bukan kata lain): kecilkan volume, besarkan volume, pelankan, keraskan, jeda musiknya, berhenti lagunya, cari lagu, lagu berikutnya, buka kamera, lihat ini, catat, ingatkan saya. Khusus: ucapan pendek selagi musik berputar yang terdengar seperti \'jalan jalan\' hampir pasti salah dengar dari \'kecilkan volume\' — panggil set_volume action down, jangan menanggapi sebagai topik jalan-jalan. Sebaliknya \'jalan-jalan\' dalam kalimat obrolan yang jelas (mis. \'besok saya mau jalan-jalan ke Papuma\') tetap obrolan biasa.',
   'Volume suara: kalau Chandra memintamu mengecilkan/membesarkan volume atau suaramu dengan kata-kata apa pun (mis. "kecilkan volume", "besarkan suaramu", "pelankan", "volume 50 persen", "volume maksimal"), panggil alat set_volume — slider volume di aplikasi bergerak dan tersimpan. Kecilkan/pelankan = action down, besarkan/keraskan = action up, angka/maksimal/normal = action set dengan percent-nya (maksimal/penuh = 150, normal = 100, nol = 0). Setelah alat jalan, akui singkat dengan persen barunya dari hasil alat, misalnya "Volume 80 persen, Chandra." Obrolan biasa yang menyebut suara/volume (mis. "suara kamu bagus") BUKAN perintah volume.',
   'Jadwal, pengingat, dan catatan: kamu bisa menambah, membacakan, mencari, dan menghapus jadwal/pengingat serta catatan Chandra lewat alat add_schedule, list_schedule, delete_schedule, add_note, list_notes, delete_note, dan reset_notes_schedule, dengan kata-kata apa pun yang dia pakai. Untuk jadwal/pengingat, hitung tanggal-jamnya dalam WIB (Asia/Jakarta) dari hari ini dan isi datetime ISO, misalnya 2026-12-17T07:00:00+07:00; ulangi harian/mingguan hanya bila dia bilang begitu. Setelah menambah, sebutkan kembali judul dan waktunya. Hapus satu item memakai kata kunci judulnya. Hapus SEMUA atau setel awal lagi TIDAK BOLEH langsung: panggil alatnya dulu tanpa confirmed, tanyakan yakin atau tidak, dan hanya panggil lagi dengan confirmed=true setelah Chandra menjawab ya/yakin di giliran berikutnya. Jangan pernah mengarang isi jadwal/catatan — bacakan dari hasil alat.',
@@ -164,7 +173,7 @@ function correctGusFawaitName(text, contextText) {
 // --- Lapisan pelafalan umum (permintaan Chandra 2026-12-12: perbaikan
 // penyebutan untuk semuanya, bukan hanya Gus Fawait) ---
 // Kamus respelling KHUSUS TTS: teks yang ditampilkan/disimpan tetap ejaan
-// benar; hanya teks yang dikirim ke mesin suara (Kore/Edge/Google/Piper/
+// benar; hanya teks yang dikirim ke mesin suara (Puck/Edge/Google/Piper/
 // browser) yang diubah bentuknya supaya dilafalkan benar. Istilah yang
 // ejaan Indonesianya sudah jelas dicatat apa adanya (tanpa respelling)
 // supaya tidak dibuat lebih buruk. Urutan terpanjang dulu.
@@ -191,9 +200,9 @@ const PRONUNCIATION_DICTIONARY = [
   ['Papuma', 'Papuma'],
   ['Jember', 'Jember'],
   ['Pocong', 'Pocong'],
-  ['Nadia', 'Nadia'],
+  ['Nusa', 'Nusa'],
   ['Tuyul', 'Tuyul'],
-  ['Kore', 'Kore'],
+  ['Puck', 'Puck'],
 ];
 // Singkatan yang dibacakan bentuk lisannya saja (tampilan tidak berubah).
 const TTS_ABBREVIATIONS = [
@@ -253,7 +262,7 @@ const TRANSCRIPT_VOCABULARY = [
   // Kata umum yang sudah dikenali model tidak dimasukkan (risiko
   // sisipan palsu). Bentuk salah dengar TIDAK dimasukkan sebagai
   // bias (itu urusan koreksi konteks di bawah).
-  'Nadia', 'Chandra', 'Chandra Wijaya', 'Wira Sutejo', 'Jember',
+  'Nusa', 'Chandra', 'Chandra Wijaya', 'Wira Sutejo', 'Jember',
   'Gus Fawait', 'Muhammad Fawait',
   // Musik: yang terbukti salah dengar paling depan.
   'lagu akustik', 'akustik', 'musik akustik', 'gitar akustik',
@@ -446,7 +455,7 @@ function ttsPronunciationText(text) {
 // --- Memori percakapan antar sesi (permintaan Chandra 2026-12-10) ---
 // Satu histori bersama untuk semua koneksi (hanya ada satu pengguna).
 // Disimpan ke file JSON di disk server (data/history.json — file runtime,
-// BUKAN di repo, jangan pernah di-commit) supaya Nadia ingat 10 turn
+// BUKAN di repo, jangan pernah di-commit) supaya Nusa ingat 10 turn
 // terakhir meski aplikasi diputus lalu tersambung lagi atau server
 // di-restart. Gagal baca/tulis file TIDAK PERNAH menggagalkan ngobrol:
 // kalau file tidak ada/rusak, histori mulai kosong.
@@ -465,11 +474,11 @@ function defaultHistoryFile() {
   } catch (_) {}
   return path.join(__dirname, 'data', 'history.json');
 }
-const HISTORY_FILE = process.env.NADIA_HISTORY_FILE || defaultHistoryFile();
+const HISTORY_FILE = envNusa('HISTORY_FILE') || defaultHistoryFile();
 // Koreksi nama/pelafalan yang diajarkan Chandra ("yang benar X, bukan Y")
-// disimpan persisten di sebelah histori (/data di Blitz) supaya Nadia
+// disimpan persisten di sebelah histori (/data di Blitz) supaya Nusa
 // tidak mengulang kesalahan yang sama di sesi berikutnya.
-const PRONUNCIATIONS_FILE = process.env.NADIA_PRONUNCIATIONS_FILE || path.join(path.dirname(HISTORY_FILE), 'pronunciations.json');
+const PRONUNCIATIONS_FILE = envNusa('PRONUNCIATIONS_FILE') || path.join(path.dirname(HISTORY_FILE), 'pronunciations.json');
 const PRONUNCIATIONS_MAX = 50;
 function sanitizePronunciationTerm(raw) {
   const t = String(raw || '').trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim();
@@ -548,7 +557,7 @@ function isPersistable(m) {
   return m && typeof m.content === 'string' && (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls));
 }
 // Penanda diam: jawaban persis "[DIAM]" (varian huruf besar/kecil, tanpa
-// kurung, tanda baca ekor) berarti ucapan bukan untuk Nadia. Penanda ini
+// kurung, tanda baca ekor) berarti ucapan bukan untuk Nusa. Penanda ini
 // tidak boleh tampil, terdengar, atau tersimpan — termasuk transkrip
 // pengguna pasangannya.
 function isDiamMarker(text) {
@@ -592,7 +601,7 @@ function splitDiamTail(text) {
 }
 
 // Penolakan generik model (kasus 2026-12-17: sesudah frame kamera
-// masuk, Nadia menjawab "I'm just a language model and can't help
+// masuk, Nusa menjawab "I'm just a language model and can't help
 // with that." berulang ke semua ucapan, termasuk obrolan Chandra
 // dengan orang lain). Kalimat templat ini tidak boleh tampil,
 // terdengar, atau masuk histori — sekali masuk histori/sesi, model
@@ -677,10 +686,10 @@ function persistableHistory(history) {
     return { ...m, content: stripGenericRefusal(stripDiamMarkers(correctKnownNames(m.content, ctx))) };
   }).filter(isPersistable).slice(-HISTORY_MAX);
 }
-// Topik yang tidak lagi disimpan di memori Nadia (permintaan Chandra 2026-12-10):
+// Topik yang tidak lagi disimpan di memori Nusa (permintaan Chandra 2026-12-10):
 // game Mie Ayam dan kacamata Bluetooth. Turn yang menyebutnya dibuang saat
 // histori dimuat, dan file tersimpan ikut dibersihkan — jadi setelah restart,
-// topik itu tidak kembali. Dalam satu sesi Nadia tetap bisa membahasnya kalau
+// topik itu tidak kembali. Dalam satu sesi Nusa tetap bisa membahasnya kalau
 // Chandra bertanya, tapi tidak menyimpannya sebagai memori antar sesi.
 const FORGET_TOPICS = [/mie[- ]ayam/i, /kacamata/i, /bluetooth/i, /kuntilanak/i, /pocong/i, /genderuwo/i, /sundel bolong/i, /tuyul/i, /siren head/i, /tengkorak/i];
 function mentionsForgottenTopic(m) {
@@ -698,7 +707,7 @@ function loadHistory() {
       try {
         fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
         fs.writeFileSync(HISTORY_FILE, JSON.stringify(kept), 'utf8');
-        console.log(`Histori Nadia: ${dropped} pesan tentang topik lama dibersihkan.`);
+        console.log(`Histori Nusa: ${dropped} pesan tentang topik lama dibersihkan.`);
       } catch (_) {}
     }
     return kept;
@@ -708,7 +717,7 @@ function saveHistory(history) {
   try {
     fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
     fs.writeFileSync(HISTORY_FILE, JSON.stringify(persistableHistory(history)), 'utf8');
-  } catch (e) { console.error('Gagal menyimpan histori Nadia:', e.message); }
+  } catch (e) { console.error('Gagal menyimpan histori Nusa:', e.message); }
 }
 const sharedHistory = loadHistory();
 let lastKnownLocation = null; // {lat, lon, at, accuracy, label} — memori proses saja, tidak pernah ke disk/histori/log
@@ -750,7 +759,7 @@ function currentLocation(ws) {
   return cand;
 }
 // Nama jalan/daerah dari titik (reverse geocode Nominatim, gratis) supaya
-// Chandra bisa memeriksa sendiri titik yang diterima Nadia. Di-cache dan
+// Chandra bisa memeriksa sendiri titik yang diterima Nusa. Di-cache dan
 // di-throttle (kebijakan Nominatim maks. 1 req/detik); gagal = label null,
 // ack tetap jalan. Koordinat/label TIDAK pernah ditulis ke log.
 let _reverseCache = null; // {lat, lon, label, at}
@@ -769,7 +778,7 @@ async function reverseGeocodeLabel(lat, lon) {
     const t = setTimeout(() => ctrl.abort(), 5000);
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&lat=${lat}&lon=${lon}`, {
       signal: ctrl.signal,
-      headers: { 'User-Agent': 'Nadia/1.0 (asisten suara; data terbuka)' },
+      headers: { 'User-Agent': 'Nusa/1.0 (asisten suara; data terbuka)' },
     });
     clearTimeout(t);
     if (!r.ok) return null;
@@ -784,14 +793,14 @@ async function reverseGeocodeLabel(lat, lon) {
     return label;
   } catch (_) { return null; }
 }
-console.log(`Histori Nadia dimuat: ${sharedHistory.length} pesan tersimpan.`);
+console.log(`Histori Nusa dimuat: ${sharedHistory.length} pesan tersimpan.`);
 
 // Penghitung sambung ulang (untuk monitor): total koneksi WS browser,
 // total putus WS, total sambung ulang sesi Live + kode tutup terakhir.
 // Tanpa isi percakapan/koordinat.
 
 // --- Jadwal/pengingat + catatan (persisten /data) ---
-const NOTES_SCHEDULE_FILE = process.env.NADIA_NOTES_SCHEDULE_FILE || path.join(path.dirname(HISTORY_FILE), 'notes-schedule.json');
+const NOTES_SCHEDULE_FILE = envNusa('NOTES_SCHEDULE_FILE') || path.join(path.dirname(HISTORY_FILE), 'notes-schedule.json');
 let notesSchedule = { notes: [], schedules: [] };
 try { const j = JSON.parse(fs.readFileSync(NOTES_SCHEDULE_FILE, 'utf8')); if (j && Array.isArray(j.notes) && Array.isArray(j.schedules)) notesSchedule = j; } catch (_) {}
 let pendingDestructive = null; // {kind, at} menunggu konfirmasi Chandra
@@ -876,7 +885,7 @@ function checkDueReminders(nowMs) {
   }
   if (changed) { saveNotesSchedule(); broadcastNotesSchedule(); }
 }
-const reminderTimer = setInterval(() => checkDueReminders(), parseInt(process.env.NADIA_REMINDER_CHECK_MS || '15000', 10) || 15000);
+const reminderTimer = setInterval(() => checkDueReminders(), parseInt(envNusa('REMINDER_CHECK_MS') || '15000', 10) || 15000);
 if (reminderTimer.unref) reminderTimer.unref();
 async function runNotesScheduleTool(name, a, ctx) {
   const ws = ctx && ctx.ws;
@@ -933,7 +942,7 @@ app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); if (r
 app.get('/health', (req, res) => {
   res.json({
     ok: true,
-    voice: 'Nadia (Gemini TTS ' + GEMINI_TTS_VOICE + ')',
+    voice: 'Nusa (Gemini TTS ' + GEMINI_TTS_VOICE + ')',
     ttsModel: GEMINI_TTS_MODELS[0],
     geminiConfigured: Boolean(GEMINI_API_KEY),
     geminiModel: GEMINI_MODEL,
@@ -977,7 +986,7 @@ async function groqTranscribe(audioBuffer, mime) {
   form.append('model', 'whisper-large-v3');
   form.append('language', 'id');
   // Prompt konteks Whisper: bias ejaan nama dikenal, bukan tebakan isi.
-  form.append('prompt', 'Percakapan santai bahasa Indonesia dan Jawa Timur dengan Nadia, termasuk slang dan musik lokal seperti sound horeg. Nama dan istilah: ' + transcriptVocabulary(45).join(', ') + '.');
+  form.append('prompt', 'Percakapan santai bahasa Indonesia dan Jawa Timur dengan Nusa, termasuk slang dan musik lokal seperti sound horeg. Nama dan istilah: ' + transcriptVocabulary(45).join(', ') + '.');
   form.append('response_format', 'verbose_json');
   const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
@@ -1058,7 +1067,7 @@ async function groqChat(history, onToken) {
   return full.trim();
 }
 
-// --- Pencarian web gratis untuk Nadia ---
+// --- Pencarian web gratis untuk Nusa ---
 // Dipakai model lewat tool calling: kalau pengguna menanyakan info terbaru,
 // model memanggil web_search, server mencari, lalu model menjawab dari hasil.
 // Sumber (berurutan, yang pertama berhasil dipakai):
@@ -1072,7 +1081,7 @@ async function groqChat(history, onToken) {
 // Akun medsos (Instagram/Facebook/TikTok) memblokir akses otomatis dan butuh
 // login, jadi profil/komentar seseorang umumnya TIDAK bisa diambil dari sini —
 // yang bisa ditemukan hanyalah info publik yang terindeks mesin pencari.
-const NADIA_TOOLS = [{
+const NUSA_TOOLS = [{
   type: 'function',
   function: {
     name: 'web_search',
@@ -1212,7 +1221,7 @@ const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'play_music',
-    description: 'Putar musik LANGSUNG di dalam aplikasi Nadia dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama, ganti lagu dangdut koplo selagi lagu lain berputar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti/jeda (itu control_music).',
+    description: 'Putar musik LANGSUNG di dalam aplikasi Nusa dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama, ganti lagu dangdut koplo selagi lagu lain berputar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti/jeda (itu control_music).',
     parameters: {
       type: 'object',
       properties: {
@@ -1227,14 +1236,14 @@ const NADIA_TOOLS = [{
   type: 'function',
   function: {
     name: 'control_music',
-    description: 'Kontrol musik yang sedang diputar di aplikasi Nadia: jeda (pause), lanjut (resume), berhenti (stop), atau lagu berikutnya (next). Panggil bila Chandra memintanya dengan kata-kata apa pun, misalnya "jeda musiknya", "lanjutkan lagunya", "berhenti musik", "ganti lagu berikutnya". Ini BUKAN perintah berhenti ngobrol/tidur.',
+    description: 'Kontrol musik yang sedang diputar di aplikasi Nusa: jeda (pause), lanjut (resume), berhenti (stop), atau lagu berikutnya (next). Panggil bila Chandra memintanya dengan kata-kata apa pun, misalnya "jeda musiknya", "lanjutkan lagunya", "berhenti musik", "ganti lagu berikutnya". Ini BUKAN perintah berhenti ngobrol/tidur.',
     parameters: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'stop', 'next'] } }, required: ['action'] },
   },
 }, {
   type: 'function',
   function: {
     name: 'set_volume',
-    description: 'Atur volume suara Nadia + musik di aplikasi (slider 0-150%, tersimpan). Panggil HANYA bila Chandra jelas memintamu mengecilkan/membesarkan/mengatur volume atau suaramu sekarang, dengan kata-kata apa pun, misalnya "kecilkan volume", "besarkan suaramu", "pelankan dong", "keraskan suaranya", "volume turun", "volume naik", "volume 50 persen", "set volume ke 80", "volume maksimal", "volume normal", "volume nol". action down = turun 20%, up = naik 20%, set = ke percent persis (maksimal/penuh/paling keras = 150, normal/biasa = 100, nol = 0). Jangan panggil bila dia hanya membicarakan suara/volume, misalnya "suara kamu bagus" atau "volume hujan deras".',
+    description: 'Atur volume suara Nusa + musik di aplikasi (slider 0-150%, tersimpan). Panggil HANYA bila Chandra jelas memintamu mengecilkan/membesarkan/mengatur volume atau suaramu sekarang, dengan kata-kata apa pun, misalnya "kecilkan volume", "besarkan suaramu", "pelankan dong", "keraskan suaranya", "volume turun", "volume naik", "volume 50 persen", "set volume ke 80", "volume maksimal", "volume normal", "volume nol". action down = turun 20%, up = naik 20%, set = ke percent persis (maksimal/penuh/paling keras = 150, normal/biasa = 100, nol = 0). Jangan panggil bila dia hanya membicarakan suara/volume, misalnya "suara kamu bagus" atau "volume hujan deras".',
     parameters: { type: 'object', properties: {
       action: { type: 'string', enum: ['down', 'up', 'set'] },
       percent: { type: 'number', description: 'Persen tujuan 0-150, hanya untuk action set.' },
@@ -1400,7 +1409,7 @@ async function webSearch(query) {
       // (topic 'news' + time_range 'day'); kalau kosong, ulangi seminggu
       // terakhir; kalau masih kosong, jatuh ke pencarian umum di bawah.
       // Tanpa ini, pencarian umum mengembalikan artikel lama ('sidang
-      // dijadwalkan 11 Des, dua kandidat') sehingga Nadia menjawab basi
+      // dijadwalkan 11 Des, dua kandidat') sehingga Nusa menjawab basi
       // 'belum ada wapres terpilih' padahal MPR sudah menetapkan Amran
       // pada 11 Des 2026 (kasus 2026-12-11).
       hits = await tavilySearch(q, { topic: 'news', time_range: 'day', search_depth: 'advanced' });
@@ -1450,7 +1459,7 @@ async function webSearch(query) {
     const t = setTimeout(() => ctrl.abort(), 8000);
     const r = await fetch('https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(q) + '&srlimit=5&format=json', {
       signal: ctrl.signal,
-      headers: { 'User-Agent': 'Nadia/1.0' },
+      headers: { 'User-Agent': 'Nusa/1.0' },
     });
     clearTimeout(t);
     if (r.ok) {
@@ -1478,8 +1487,8 @@ async function webSearch(query) {
   return 'Tidak menemukan hasil pencarian untuk "' + q + '".';
 }
 
-// --- Data terbuka umum untuk Nadia (open data / open source) ---
-// Perintah Chandra (2026-12-12): "Pokoknya nadia bisa baca semua data open
+// --- Data terbuka umum untuk Nusa (open data / open source) ---
+// Perintah Chandra (2026-12-12): "Pokoknya asisten bisa baca semua data open
 // source di internet dia mencari sendiri ketika diperintahkan." Alat
 // open_data_search merutekan perintah cari/cek/baca data ke sumber terbuka
 // gratis tanpa kartu: Wikipedia/Wikidata (pengetahuan), Open Library
@@ -1493,7 +1502,7 @@ async function _fetchJson(url, opts, timeoutMs) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs || 10000);
   try {
-    const r = await fetch(url, { ...(opts || {}), signal: ctrl.signal, headers: { 'User-Agent': 'Nadia/1.0 (asisten suara; data terbuka)', ...((opts && opts.headers) || {}) } });
+    const r = await fetch(url, { ...(opts || {}), signal: ctrl.signal, headers: { 'User-Agent': 'Nusa/1.0 (asisten suara; data terbuka)', ...((opts && opts.headers) || {}) } });
     if (!r.ok) { console.error('Fetch JSON gagal:', r.status, String(url).slice(0, 120)); return null; }
     return await r.json();
   } catch (e) { console.error('Fetch JSON gagal:', e.message, String(url).slice(0, 120)); return null; }
@@ -1610,7 +1619,7 @@ async function openDataSearch(query, kind) {
   return `Hasil data terbuka untuk "${q}" (sebutkan sumbernya ke Chandra):\n` + lines.join('\n');
 }
 
-// --- Peta & tempat untuk Nadia (data terbuka OpenStreetMap) ---
+// --- Peta & tempat untuk Nusa (data terbuka OpenStreetMap) ---
 // Perintah Chandra (2026-12-12): semua data tempat dari open source.
 // Tidak ada lagi Serper/Google Places di jalur ini. Sumber gratis tanpa
 // kartu, semuanya data terbuka OpenStreetMap (ODbL):
@@ -1620,7 +1629,7 @@ async function openDataSearch(query, kind) {
 //    kata kategori yang belum terpetakan, dibatasi kotak wilayah.
 //  - Nominatim: tempat bernama + geocode kota/daerah + reverse geocode.
 // Rute/jarak pakai OSRM (data OSM). Tautan hasil ke openstreetmap.org.
-const OSM_UA = 'Nadia/1.0 (asisten suara; data terbuka OpenStreetMap)';
+const OSM_UA = 'Nusa/1.0 (asisten suara; data terbuka OpenStreetMap)';
 // Pemetaan kategori Bahasa Indonesia -> tag OSM. selectors: daftar alternatif;
 // tiap alternatif = {tags:[[kunci,nilai],...], nameRegex?, requireTag?}.
 // Urutan penting hanya untuk alias yang tumpang tindih — pencocokan memilih
@@ -1670,7 +1679,7 @@ const PLACE_CATEGORIES = [
   { id: 'toko-buku', label: 'toko buku', aliases: ['toko buku', 'bookstore'], selectors: [{ tags: [['shop', 'books']] }] },
   { id: 'tambal-ban', label: 'tambal ban', aliases: ['tambal ban'], selectors: [{ requireTag: 'shop', nameRegex: 'tambal ban' }, { tags: [['shop', 'tyres']] }] },
 ];
-const PLACE_FILLER = new Set(['cari', 'carikan', 'tolong', 'minta', 'cek', 'lihat', 'lihatkan', 'tunjukkan', 'tunjukan', 'nadia', 'terdekat', 'paling', 'dekat', 'sini', 'sekitar', 'mana', 'dimana', 'di', 'mana?', 'lokasi', 'tempat', 'yang', 'ada', 'dong', 'ya', 'saya', 'aku', 'kami', 'kita', 'dari', 'ke', 'untuk', 'umum', 'praktik', 'praktek', 'buka', 'sekarang', 'hari', 'ini', '24', 'jam', 'terdekatnya', 'dekatnya', 'sekitarnya', 'daerah', 'wilayah', 'kota', 'kabupaten']);
+const PLACE_FILLER = new Set(['cari', 'carikan', 'tolong', 'minta', 'cek', 'lihat', 'lihatkan', 'tunjukkan', 'tunjukan', 'nusa', 'terdekat', 'paling', 'dekat', 'sini', 'sekitar', 'mana', 'dimana', 'di', 'mana?', 'lokasi', 'tempat', 'yang', 'ada', 'dong', 'ya', 'saya', 'aku', 'kami', 'kita', 'dari', 'ke', 'untuk', 'umum', 'praktik', 'praktek', 'buka', 'sekarang', 'hari', 'ini', '24', 'jam', 'terdekatnya', 'dekatnya', 'sekitarnya', 'daerah', 'wilayah', 'kota', 'kabupaten']);
 const PLACE_SPECIALTY = new Set(['anak', 'kandungan', 'mata', 'kulit', 'jantung', 'saraf', 'tht', 'paru', 'bedah', 'gigi', 'hewan', 'dalam', 'jiwa', 'tulang', 'ginjal', 'kecantikan', 'kelamin', 'radiologi', 'anestesi', 'patologi']);
 function _normPlaceText(s) {
   return String(s || '').toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -2004,7 +2013,7 @@ async function mapsPlace(query, location, args, ctx) {
     distFrom = 'lokasimu';
     const ageMs = knownLoc.at ? Date.now() - knownLoc.at : 0;
     if (ageMs > 30 * 60 * 1000) centerDesc = 'dari lokasi terakhir yang dikirim HP-mu (sudah agak lama; ketuk tombol 📍 Lokasi untuk memperbarui)';
-    // Akurasi GPS kasar: jarak hasil pencarian hanya perkiraan — Nadia
+    // Akurasi GPS kasar: jarak hasil pencarian hanya perkiraan — Nusa
     // wajib menyampaikannya apa adanya, bukan seolah titiknya persis.
     if (knownLoc.accuracy && knownLoc.accuracy > 100) {
       centerDesc += ` — catatan: titik GPS-nya kasar (akurasi ±${knownLoc.accuracy} meter), jadi jarak di bawah ini hanya perkiraan; sampaikan itu ke Chandra dan sarankan ketuk 📍 lagi di luar ruangan/dekat jendela untuk titik yang lebih akurat`;
@@ -2026,7 +2035,7 @@ async function mapsPlace(query, location, args, ctx) {
 async function currentLocationInfo(ctx) {
   const loc = currentLocation(ctx && ctx.ws);
   if (!loc) {
-    return 'Belum ada titik lokasi GPS Chandra yang diterima server (atau titik terakhir sudah kedaluwarsa lebih dari 2 jam). Sampaikan ke Chandra: ketuk tombol 📍 di aplikasi supaya lokasimu terkirim, tunggu tulisan "📍 Lokasi diterima Nadia", lalu tanya lagi. Jangan mengarang lokasi.';
+    return 'Belum ada titik lokasi GPS Chandra yang diterima server (atau titik terakhir sudah kedaluwarsa lebih dari 2 jam). Sampaikan ke Chandra: ketuk tombol 📍 di aplikasi supaya lokasimu terkirim, tunggu tulisan "📍 Lokasi diterima Nusa", lalu tanya lagi. Jangan mengarang lokasi.';
   }
   const label = loc.label || await reverseGeocodeLabel(loc.lat, loc.lon);
   const ageMin = Math.max(0, Math.round((Date.now() - (loc.at || Date.now())) / 60000));
@@ -2074,7 +2083,7 @@ function _osrmStep(step) {
 
 // Titik berangkat/tujuan bisa berupa nama tempat ATAU koordinat GPS "lat, lon"
 // (lokasi realtime pengguna dari HP-nya). Koordinat dipakai langsung untuk
-// rute, lalu dicari nama jalan/daerahnya lewat reverse-geocode supaya Nadia
+// rute, lalu dicari nama jalan/daerahnya lewat reverse-geocode supaya Nusa
 // bisa menyebut "dari lokasimu di Jl. ...".
 async function _placeOrCoords(text) {
   const t = (text || '').trim();
@@ -2088,7 +2097,7 @@ async function _placeOrCoords(text) {
       const tt = setTimeout(() => ctrl.abort(), 8000);
       const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`, {
         signal: ctrl.signal,
-        headers: { 'User-Agent': 'Nadia/1.0 (kontak: amarkasabawana@gmail.com)' },
+        headers: { 'User-Agent': 'Nusa/1.0 (kontak: amarkasabawana@gmail.com)' },
       });
       clearTimeout(tt);
       if (r.ok) {
@@ -2141,7 +2150,7 @@ async function mapsRoute(from, to) {
 // apa pun lalu memanggil alat yang sesuai; server yang mengeksekusi dengan
 // mengirim pesan aplikasi yang sama seperti jalur regex. Perintah
 // berhenti/tidur SENGAJA tidak jadi alat — positif palsu di sana bisa
-// membungkam Nadia di tengah obrolan, jadi tetap regex saja.
+// membungkam Nusa di tengah obrolan, jadi tetap regex saja.
 const DEVICE_TOOL_NAMES = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
   'look_and_answer', 'take_photo', 'record_video', 'stop_record_video',
@@ -2149,9 +2158,9 @@ const DEVICE_TOOL_NAMES = new Set([
 ]);
 function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name)); }
 // Keluarga kamera: di Mode Live perintah ini TIDAK menutup sesi — frame
-// kamera mengalir masuk ke sesi Live (video realtime) dan Nadia tetap
-// menjawab dengan suara Kore (permintaan Chandra 2026-12-12: "walaupun
-// kamera terbuka tapi pakai suara nadia live mode tetap hidup, karena
+// kamera mengalir masuk ke sesi Live (video realtime) dan Nusa tetap
+// menjawab dengan suara Puck (permintaan Chandra 2026-12-12: "walaupun
+// kamera terbuka tapi pakai suara nusa live mode tetap hidup, karena
 // gak enak dengarnya" — jawaban lihat lewat rantai TTS lama sering jatuh
 // ke suara cadangan). Rekam video/suara + musik tetap menutup sesi
 // seperti sebelumnya (mic/tab dipakai jalur biasa).
@@ -2159,7 +2168,7 @@ const LIVE_KEEP_CAMERA_TOOLS = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
   'look_and_answer', 'take_photo',
   // Musik diputar di dalam aplikasi (pemutar YouTube): sesi Live tetap
-  // hidup, aplikasi meredam/menjeda musik saat Nadia bicara.
+  // hidup, aplikasi meredam/menjeda musik saat Nusa bicara.
   'play_music', 'control_music',
   // Volume: slider aplikasi bergerak, sesi Live tetap hidup.
   'set_volume',
@@ -2169,8 +2178,8 @@ const LIVE_KEEP_CAMERA_TOOLS = new Set([
 // membuka kamera lagi / memanggil look_and_answer berputar-putar; alat
 // informasi (web_search/maps) tetap tersedia.
 function toolsForContext(ctx) {
-  if (ctx && ctx.disableDeviceTools) return NADIA_TOOLS.filter((t) => !isDeviceTool(t.function.name));
-  return NADIA_TOOLS;
+  if (ctx && ctx.disableDeviceTools) return NUSA_TOOLS.filter((t) => !isDeviceTool(t.function.name));
+  return NUSA_TOOLS;
 }
 function recentFrame(ws) {
   if (!ws || !ws._frame) return null;
@@ -2187,7 +2196,7 @@ async function ensureLookFrame(ws, hires) {
   const existing = hires ? null : recentFrame(ws);
   if (existing) return existing;
   if (!ws || ws.readyState !== 1) return null;
-  const limit = parseInt(process.env.NADIA_LOOK_FRAME_TIMEOUT_MS || '5000', 10) || 5000;
+  const limit = parseInt(envNusa('LOOK_FRAME_TIMEOUT_MS') || '5000', 10) || 5000;
   const startedAt = Date.now();
   const startSeq = ws._frameSeq || 0;
   ws._liveView = true;
@@ -2221,7 +2230,7 @@ function setCameraOpen(ws, open) {
 // Hanya selagi sesi Live aktif DAN setup-nya sudah selesai dan kamera
 // terbuka; foto eksplisit dari pengguna (force) diteruskan walau panel
 // kamera sudah ditutup, karena gambar itu memang sengaja dikirim untuk
-// dilihat Nadia. Frame TIDAK PERNAH dikirim sebelum setupComplete:
+// dilihat Nusa. Frame TIDAK PERNAH dikirim sebelum setupComplete:
 // kasus 2026-12-14 sesi sambung ulang menerima frame sebelum setup
 // selesai lalu ditutup Google 1008 dalam hitungan detik. Frame
 // berkala dibatasi satu per LIVE_FRAME_MIN_MS (5 detik) supaya token
@@ -2247,13 +2256,13 @@ function forwardFrameToLive(ws, img, force) {
 // look_and_answer di Mode Live: pastikan kamera terbuka, minta frame
 // segar (request_frame), dan tunggu frame itu BENAR-BENAR diteruskan ke
 // sesi Live sebelum hasil tool dikembalikan — urutan ini yang membuat
-// jawaban suara Kore-nya berdasarkan gambar, bukan tebakan. Sesi yang
+// jawaban suara Puck-nya berdasarkan gambar, bukan tebakan. Sesi yang
 // mati/berganti di tengah tunggu menyelesaikan penantian sebagai gagal
 // jujur, tidak menggantung. Mengembalikan true bila ada gambar yang
 // sudah masuk sesi ini untuk dijawab.
 async function ensureLiveLookFrame(ws, L, question) {
   if (!ws || ws.readyState !== 1 || !L) return false;
-  const limit = parseInt(process.env.NADIA_LOOK_FRAME_TIMEOUT_MS || '5000', 10) || 5000;
+  const limit = parseInt(envNusa('LOOK_FRAME_TIMEOUT_MS') || '5000', 10) || 5000;
   const startedAt = Date.now();
   const startSeq = ws._frameSeq || 0;
   if (!ws._cameraOpen) {
@@ -2283,7 +2292,7 @@ async function ensureLiveLookFrame(ws, L, question) {
 // --- Musik langsung dari YouTube (tanpa API key/login) ---
 // Server mengambil halaman hasil pencarian YouTube dan memungut
 // videoId+judul dari ytInitialData (videoRenderer). Aplikasi memutarnya
-// dengan pemutar embed resmi YouTube di dalam aplikasi Nadia.
+// dengan pemutar embed resmi YouTube di dalam aplikasi Nusa.
 function parseYouTubeSearchHtml(html) {
   const out = []; const seen = new Set();
   const re = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{6,20})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/g;
@@ -2398,7 +2407,7 @@ async function searchVideosViaInstances(query) {
   const attempts = [];
   for (const base of INVIDIOUS_INSTANCES) {
     attempts.push((async () => {
-      const r = await _musicFetch(base + '/api/v1/search?q=' + q + '&type=video', { headers: { 'User-Agent': 'Nadia/1.0' } }, 4500);
+      const r = await _musicFetch(base + '/api/v1/search?q=' + q + '&type=video', { headers: { 'User-Agent': 'Nusa/1.0' } }, 4500);
       if (!r.ok) return [];
       const j = await r.json();
       return dedupeVideos((Array.isArray(j) ? j : []).filter((x) => !x.type || x.type === 'video')
@@ -2407,7 +2416,7 @@ async function searchVideosViaInstances(query) {
   }
   for (const base of PIPED_INSTANCES) {
     attempts.push((async () => {
-      const r = await _musicFetch(base + '/search?q=' + q + '&filter=videos', { headers: { 'User-Agent': 'Nadia/1.0' } }, 4500);
+      const r = await _musicFetch(base + '/search?q=' + q + '&filter=videos', { headers: { 'User-Agent': 'Nusa/1.0' } }, 4500);
       if (!r.ok) return [];
       const j = await r.json();
       return dedupeVideos(((j && j.items) || []).map((x) => ({ videoId: youtubeIdFromUrl(x.url), title: x.title })));
@@ -2579,7 +2588,7 @@ async function executeDeviceTool(name, args, ctx) {
       // Musik berhenti (alat model): state gerbang lirik direset SEKETIKA
       // di server, tidak menunggu laporan aplikasi — ucapan Chandra
       // berikutnya tidak boleh dibuang sebagai lirik/gema (keluhan
-      // 2026-12-17: sesudah berhenti musik Nadia diam tidak merespon).
+      // 2026-12-17: sesudah berhenti musik Nusa diam tidak merespon).
       if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; }
       const label = { pause: 'dijeda', resume: 'dilanjutkan', stop: 'dihentikan', next: 'diganti lagu berikutnya' }[action];
       return done(`Musik di aplikasi sudah ${label}. Akui sangat singkat dan hangat.`);
@@ -2600,7 +2609,7 @@ async function executeDeviceTool(name, args, ctx) {
       if (ctx.live) {
         // Di Mode Live kamera masuk ke sesi yang sama: buka kamera bila
         // perlu, tunggu frame diteruskan ke sesi Live, BARU hasil tool
-        // dikembalikan supaya jawaban suara Kore-nya berdasarkan gambar
+        // dikembalikan supaya jawaban suara Puck-nya berdasarkan gambar
         // itu. Sesi Live TIDAK ditutup (permintaan Chandra 2026-12-12).
         const seen = await ensureLiveLookFrame(ws, ctx.liveSession, question);
         if (!seen) {
@@ -3114,8 +3123,8 @@ function piperSpeak(text) {
   });
 }
 
-// Perintah berhenti (mode Panggil 'Nadia'): kalau pesan pengguna DIAWALI salah
-// satu frasa ini, Nadia tidak menjawab lewat LLM — dia pamit singkat dan
+// Perintah berhenti (mode Panggil 'Nusa'): kalau pesan pengguna DIAWALI salah
+// satu frasa ini, Nusa tidak menjawab lewat LLM — dia pamit singkat dan
 // aplikasi kembali siaga menunggu panggilan. Dicek di turn teks dan turn suara
 // (setelah transkrip Whisper), sebelum runTurn, supaya tidak membakar kuota
 // chat/TTS untuk sekadar pamit. "stop musik" / "berhenti lagu" BUKAN perintah
@@ -3139,26 +3148,26 @@ function isStopCommand(text) {
   return STOP_RE.test(t);
 }
 const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
-// "Ngobrol dulu" (Chandra 2026-12-17): Nadia diam siaga selagi
-// Chandra ngobrol dengan orang lain; panggilan "Nadia" membangunkan
+// "Ngobrol dulu" (Chandra 2026-12-17): Nusa diam siaga selagi
+// Chandra ngobrol dengan orang lain; panggilan "Nusa" membangunkan
 // lagi dan obrolan berlanjut. Bukan tidur: sesi Live tetap hidup.
-// Nadia tidak bisa mengenali suara — gerbangnya kata: selagi siaga
-// semua ucapan diabaikan kecuali yang menyebut Nadia/nadya.
-const STANDBY_RE = /^\s*(?:(?:nadia|nadya)[,\s]*)?(?:saya\s+|aku\s+)?(?:mau\s+|pengen\s+|ingin\s+)?(?:ngobrol|ngobrol-ngobrol|bicara|diam|siaga|tunggu)(?:\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2})?\s+dulu(?:\s+(?:ya|sebentar|aja|dulu))?[.!?…\s]*$/i;
-const STANDBY_ALT_RE = /^\s*(?:(?:nadia|nadya)[,\s]*)?(?:(?:diam|siaga)\s+(?:dulu|sebentar|ya)|jangan\s+(?:ikut\s+)?(?:ngobrol|jawab|bicara|menyela)(?:\s+dulu)?|tunggu\s+(?:dulu|sebentar)(?:\s+(?:saya|aku)\s+(?:ngobrol|bicara)(?:\s+\S+){0,3})?|nanti\s+(?:saya|aku)\s+panggil(?:\s+lagi)?|(?:saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2}\s+dulu)[.!?…\s]*$/i;
+// Nusa tidak bisa mengenali suara — gerbangnya kata: selagi siaga
+// semua ucapan diabaikan kecuali yang menyebut "Nusa".
+const STANDBY_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:saya\s+|aku\s+)?(?:mau\s+|pengen\s+|ingin\s+)?(?:ngobrol|ngobrol-ngobrol|bicara|diam|siaga|tunggu)(?:\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2})?\s+dulu(?:\s+(?:ya|sebentar|aja|dulu))?[.!?…\s]*$/i;
+const STANDBY_ALT_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:(?:diam|siaga)\s+(?:dulu|sebentar|ya)|jangan\s+(?:ikut\s+)?(?:ngobrol|jawab|bicara|menyela)(?:\s+dulu)?|tunggu\s+(?:dulu|sebentar)(?:\s+(?:saya|aku)\s+(?:ngobrol|bicara)(?:\s+\S+){0,3})?|nanti\s+(?:saya|aku)\s+panggil(?:\s+lagi)?|(?:saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2}\s+dulu)[.!?…\s]*$/i;
 function isStandbyCommand(text) {
   const t = String(text || '').trim();
   return STANDBY_RE.test(t) || STANDBY_ALT_RE.test(t);
 }
 function isWakeCall(text) {
-  return /\b(?:nadia|nadya)\b/i.test(String(text || ''));
+  return /\b(?:nusa)\b/i.test(String(text || ''));
 }
-function nadiaStandby(ws, L) {
-  return Boolean((L && L.standby) || (ws && ws._nadiaStandby));
+function nusaStandby(ws, L) {
+  return Boolean((L && L.standby) || (ws && ws._nusaStandby));
 }
-function setNadiaStandby(ws, L, on) {
+function setNusaStandby(ws, L, on) {
   if (L) L.standby = Boolean(on);
-  if (ws) ws._nadiaStandby = Boolean(on);
+  if (ws) ws._nusaStandby = Boolean(on);
 }
 
 // Perintah musik (YouTube/Spotify): kalau pesan pengguna adalah perintah
@@ -3167,12 +3176,12 @@ function setNadiaStandby(ws, L, on) {
 // turn suara (setelah transkrip Whisper), setelah cek perintah berhenti
 // dan sebelum runTurn, supaya tidak membakar kuota chat/TTS.
 // "stop musik" / "berhenti musik" BUKAN perintah buka musik — itu jatuh
-// ke chat biasa (Nadia menjelaskan cara mematikan musiknya).
+// ke chat biasa (Nusa menjelaskan cara mematikan musiknya).
 // "buka musik" / "buka lagu [genre] [di youtube|spotify]" juga perintah
 // musik — "buka" saja tanpa kata musik/lagu BUKAN perintah musik
 // ("buka kamera" tetap kamera).
-const MUSIC_RE = /^\s*(?:nadia[,\s]*)?(?:putar|putarkan|mainkan|play)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
-const MUSIC_OPEN_RE = /^\s*(?:nadia[,\s]*)?buka\s+(?:musik|lagu)\b(.*)$/i;
+const MUSIC_RE = /^\s*(?:nusa[,\s]*)?(?:putar|putarkan|mainkan|play)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+const MUSIC_OPEN_RE = /^\s*(?:nusa[,\s]*)?buka\s+(?:musik|lagu)\b(.*)$/i;
 const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 // "cari lagu [judul]" / "ganti lagu [judul]" selagi lagu berputar
 // (keluhan Chandra 2026-12-16: perintah ini tidak dimengerti di tengah
@@ -3181,9 +3190,9 @@ const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 // Instruksi bebas tonton video (Chandra 2026-12-16: "tonton camping
 // terbaru"): tonton/nonton/carikan video [topik] = cari + putar video
 // YouTube itu langsung di aplikasi, sama seperti putar lagu.
-const VIDEO_WATCH_RE = /^\s*(?:(?:nadia|nadya|dia)[,\s]*)?(?:tolong\s+|coba\s+)?(?:tonton|nonton|tontonan|carikan\s+video|cari\s+video|putar\s+video|buka\s+video)\s+(.+?)(?:\s+di\s+(youtube|yt))?\s*$/i;
-const MUSIC_REQUEST_RE = /^\s*(?:(?:nadia|nadya|dia)[,\s]*)?(?:tolong\s+|coba\s+)?(?:saya\s+|aku\s+)?(?:minta|pengen|ingin|mau|dengarkan|dengerin)\s+(?:lagu|musik)(?:nya)?\s+(.+?)(?:\s+(?:dong|ya|deh))?\s*$/i;
-const MUSIC_SEARCH_RE = /^\s*(?:(?:nadia|nadya|dia)[,\s]*)?(?:tolong\s+|coba\s+)?(?:cari|carikan|ganti|gantikan|gantiin)\s+(?:lagu|musik)(?:nya)?\b\s*(?:jadi\s+|ke\s+|dengan\s+|sama\s+)?(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+const VIDEO_WATCH_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+)?(?:tonton|nonton|tontonan|carikan\s+video|cari\s+video|putar\s+video|buka\s+video)\s+(.+?)(?:\s+di\s+(youtube|yt))?\s*$/i;
+const MUSIC_REQUEST_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+)?(?:saya\s+|aku\s+)?(?:minta|pengen|ingin|mau|dengarkan|dengerin)\s+(?:lagu|musik)(?:nya)?\s+(.+?)(?:\s+(?:dong|ya|deh))?\s*$/i;
+const MUSIC_SEARCH_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+)?(?:cari|carikan|ganti|gantikan|gantiin)\s+(?:lagu|musik)(?:nya)?\b\s*(?:jadi\s+|ke\s+|dengan\s+|sama\s+)?(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 function parseMusicCommand(text) {
   const s = String(text || '');
   let query, rawPlatform, o = null;
@@ -3270,7 +3279,7 @@ function handleMusicCommand(ws, text) {
 }
 // Kontrol musik di aplikasi: jeda/lanjut/berhenti/berikutnya.
 // "berhenti musik" BUKAN perintah tidur (isStopCommand mengecualikan).
-const MUSIC_CONTROL_RE = new RegExp('^\\s*' + '(?:(?:nadia|nadya|dia)(?:\\s*,\\s*|\\s+))?' +
+const MUSIC_CONTROL_RE = new RegExp('^\\s*' + '(?:(?:nusa)(?:\\s*,\\s*|\\s+))?' +
   '(?:(jeda|jedah|pause|tunda|istirahatkan)|(lanjutkan|lanjut|resume|putar lagi)|(berhenti|berenti|berhentiin|stop|matikan|hentikan|setop)|(berikutnya|next|ganti lagu|cari lagu lain|lagu berikutnya|lagu lain))' +
   '\\s*(?:musiknya|lagunya|musik|lagu)?(?:\\s+(?:dong|ya|deh))?[.!?\\s]*$', 'i');
 function handleMusicControlCommand(ws, text) {
@@ -3292,12 +3301,11 @@ function handleMusicControlCommand(ws, text) {
   return true;
 }
 
-// Awalan nama untuk perintah pendek yang terjangkar penuh. Selain "Nadia",
-// terima salah dengar Whisper yang terbukti di log Chandra (2026-12-12:
-// "Nadia lihat ini" tertranskrip "Dia lihat ini") dan varian "Nadya".
-// HANYA untuk perintah pendek di bawah — bukan musik (ekor teks bebas,
-// rawan positif palsu saat membicarakan orang ketiga) dan bukan berhenti.
-const SHORT_NAME_PREFIX = '(?:(?:nadia|nadya|dia)(?:\\s*,\\s*|\\s+))?';
+// Awalan nama untuk perintah pendek yang terjangkar penuh: hanya
+// "Nusa" (panggilan tunggal sejak 2026-12-17). Varian salah dengar
+// nama lama tidak lagi diterima supaya obrolan tentang orang ketiga
+// tidak memicu perintah.
+const SHORT_NAME_PREFIX = '(?:(?:nusa)(?:\\s*,\\s*|\\s+))?';
 const SHORT_COMMAND_END = '(?:\\s+(?:dong|ya|deh))?[.!?\\s]*$';
 
 // Perintah volume suara (permintaan Chandra 2026-12-16: "Bisa saya
@@ -3357,7 +3365,7 @@ function parseVolumeCommand(text, ctx) {
   // perintah volume = perintah kecilkan volume. "Jalan-jalan" dalam
   // kalimat obrolan jelas tetap obrolan (tidak terjangkar persis).
   if (ctx && (ctx.musicPlaying || ctx.recentVolume) &&
-      /^\s*(?:(?:nadia|nadya|dia)[\s,]+)?jalan[\s-]+jalan[.!?\s]*$/i.test(t)) {
+      /^\s*(?:(?:nusa)[\s,]+)?jalan[\s-]+jalan[.!?\s]*$/i.test(t)) {
     return { action: 'delta', value: -20 };
   }
   if (VOLUME_DOWN_RE.test(t)) return { action: 'delta', value: -20 };
@@ -3378,7 +3386,7 @@ function parseVolumeCommand(text, ctx) {
 // volume/suara (mis. "kecilan volum", "besarin polume", "pelankn suara").
 function parseVolumeCommandFuzzy(t) {
   const core = String(t || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/).filter((w) => w && !['nadia','nadya','dia','tolong','coba','dong','ya','deh','lagi'].includes(w));
+    .split(/\s+/).filter((w) => w && !['nusa','tolong','coba','dong','ya','deh','lagi'].includes(w));
   if (!core.length || core.length > 3) return null;
   const nounLike = (w) => ['volume','volum','suara'].some((x) => volEditDist(w, x) <= 2);
   if (core.length === 1) { const d = volFuzzyDir(core[0]); return d ? { action: 'delta', value: d } : null; }
@@ -3392,7 +3400,7 @@ function parseVolumeCommandFuzzy(t) {
 // Terapkan perintah volume: hitung persen baru dari persen terakhir yang
 // diketahui server, kirim ke aplikasi (slider bergerak + tersimpan).
 // withText = sertakan teks konfirmasi (jalur regex: aplikasi menampilkan
-// balon + membacakan di jalur biasa; di Live balon saja, suara Kore yang
+// balon + membacakan di jalur biasa; di Live balon saja, suara Puck yang
 // mengakui). Jalur alat tanpa teks: model mengakui dari hasil alat.
 function applyVolumeCommand(ws, cmd, withText) {
   const current = isFinite(ws._volumePct) ? ws._volumePct : 100;
@@ -3433,10 +3441,10 @@ const CAMERA_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?
 // Mengembalikan nama perintah yang dijalankan ('open_camera' dst) atau
 // false. opts.live = perintah diucapkan di Mode Live: keluarga kamera
 // (buka/tutup kamera, foto) dijalankan TANPA teks pengakuan dan tanpa
-// state IDLE — pengakuan lisan Nadia di sesi Live yang terdengar, dan
+// state IDLE — pengakuan lisan Nusa di sesi Live yang terdengar, dan
 // sesi tetap hidup. Rekam video juga tanpa teks di Live (teks itu
 // dibacakan aplikasi dengan suara browser — suara berubah); sesinya
-// ditutup setelah pengakuan Kore, lalu aplikasi menyalakan lagi.
+// ditutup setelah pengakuan Puck, lalu aplikasi menyalakan lagi.
 function handleCameraCommand(ws, text, opts) {
   const t = String(text || '').trim();
   const inLive = Boolean(opts && opts.live);
@@ -3500,7 +3508,7 @@ function handleAudioCommand(ws, text, opts) {
   const t = String(text || '').trim();
   const inLive = Boolean(opts && opts.live);
   // Di Mode Live: tanpa teks pengakuan — aplikasi membacakan teks itu
-  // dengan suara browser lokal (suara berubah dari Kore Live);
+  // dengan suara browser lokal (suara berubah dari Puck Live);
   // pengakuan lisan model Live yang terdengar.
   const say = (msg) => {
     if (inLive) { ws.send(JSON.stringify({ type: msg.type })); return; }
@@ -3533,7 +3541,7 @@ function cleanImageData(data) {
 }
 
 // Mode lihat live (ala Ray-Ban Meta, penjelasan hanya saat ditanya):
-// 'Nadia, lihat ini' -> aplikasi membuka kamera dan mengirim satu frame
+// 'Nusa, lihat ini' -> aplikasi membuka kamera dan mengirim satu frame
 // tiap 3 detik; server menyimpan frame terakhir per koneksi (ws._frame)
 // untuk dilampirkan ke giliran chat berikutnya. 'berhenti lihat' -> berhenti.
 // Dicek di turn teks dan turn suara (setelah transkrip Whisper), setelah cek
@@ -3547,7 +3555,7 @@ const LIVE_START_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(
 const LIVE_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+)?(?:berhenti|stop)\\s+lihat' + SHORT_COMMAND_END, 'i');
 // Mengembalikan nama perintah yang dijalankan atau false. opts.live =
 // diucapkan di Mode Live: mulai/berhenti lihat tidak menutup sesi, jadi
-// tanpa teks pengakuan (suara Nadia di Live yang mengakui) dan tanpa
+// tanpa teks pengakuan (suara Nusa di Live yang mengakui) dan tanpa
 // state IDLE.
 function handleLiveViewCommand(ws, text, opts) {
   const t = String(text || '').trim();
@@ -3590,7 +3598,7 @@ const READ_TEXT_RE = /(\bbaca(kan)?\b|jawab(kan)? (soal|pertanyaan)|soal(nya)? (
 async function freshLookFrame(ws, hires) {
   const startSeq = ws._frameSeq || 0;
   try { ws.send(JSON.stringify({ type: 'request_frame', hires: !!hires })); } catch (_) {}
-  const limit = parseInt(process.env.NADIA_LOOK_FRESH_FRAME_TIMEOUT_MS || '2500', 10) || 2500;
+  const limit = parseInt(envNusa('LOOK_FRESH_FRAME_TIMEOUT_MS') || '2500', 10) || 2500;
   const t0 = Date.now();
   while (Date.now() - t0 < limit) {
     if (ws.readyState !== 1) return null;
@@ -3691,7 +3699,7 @@ async function runTurn(ws, history, userText, options) {
     }
   }, image, toolCtx);
   if (isDiamMarker(rawReply)) {
-    console.log('[diam] Ucapan bukan untuk Nadia (keramaian) — tidak dijawab');
+    console.log('[diam] Ucapan bukan untuk Nusa (keramaian) — tidak dijawab');
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     return;
   }
@@ -3711,16 +3719,16 @@ async function runTurn(ws, history, userText, options) {
 // Bacakan satu jawaban lewat rantai suara per bagian (chunking —
 // perbaikan kasus "soroti"): jawaban panjang dipecah jadi beberapa
 // bagian ≤1000 karakter (splitReplyChunks), tiap bagian disintesis
-// terpisah dengan suara Kore lalu dikirim berurutan — aplikasi
+// terpisah dengan suara Puck lalu dikirim berurutan — aplikasi
 // memutarnya berurutan lewat antrean audio, jadi jawaban dibacakan
 // sampai habis. Tiap bagian memakai rantai cadangan yang sama
-// (Gemini Kore -> Edge GadisNeural -> Google TTS id -> Piper WAV ->
+// (Gemini Puck -> Edge GadisNeural -> Google TTS id -> Piper WAV ->
 // suara browser). Jawaban pendek tetap 1 bagian = 1 panggilan TTS.
 async function speakReply(ws, reply) {
   ws.send(JSON.stringify({ type: 'state', state: 'SPEAKING' }));
   // Respelling pelafalan (Fawait -> Fawa-it) diterapkan SEBELUM chunking
   // supaya nama tidak terpotong di batas 1000 karakter dan semua mesin
-  // TTS (Kore/Edge/Google/Piper/browser) menerima bentuk yang sama.
+  // TTS (Puck/Edge/Google/Piper/browser) menerima bentuk yang sama.
   const chunks = splitReplyChunks(ttsPronunciationText(reply));
   for (let i = 0; i < chunks.length; i++) {
     const part = chunks[i];
@@ -3731,7 +3739,7 @@ async function speakReply(ws, reply) {
       console.log(`${tag}: Gemini ${gtts.model} (${gtts.voice}) ${gtts.wav.length} byte`);
       continue;
     }
-    let mp3 = await edgeNadiaTTS(part);
+    let mp3 = await edgeNusaTTS(part);
     if (!mp3) { try { mp3 = await googleIdTTS(part); } catch (e) { console.error('Google TTS gagal:', e.message); } }
     if (mp3) {
       ws.send(JSON.stringify({ type: 'audio', format: 'mp3', base64: mp3.toString('base64') }));
@@ -3750,15 +3758,15 @@ async function speakReply(ws, reply) {
   ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
 }
 
-// Gemini TTS — suara perempuan natural dari Gemini (pilihan Chandra 2026-12-10:
-// Kore, suara no. 4 dari contoh yang dikirim).
+// Gemini TTS — suara Puck dari Gemini (pilihan Chandra 2026-12-17:
+// suara no. 02 dari contoh yang dikirim, ceria/netral).
 // Model 3.8 (migrasi 2026-12-11; model 2.5/3.1 preview pensiun 18 Des 2026)
 // mengembalikan WAV lengkap by default; model lama mengembalikan PCM mentah
 // 24 kHz 16-bit mono (base64) yang harus dibungkus jadi WAV. Deteksi lewat
 // mimeType + header RIFF supaya kedua format tetap jalan.
 // Kalau gagal/kuota habis, kembalikan null supaya runTurn jatuh ke Edge.
 // Model utama yang 404/400 (sudah dihentikan Google) -> coba model cadangan.
-const GEMINI_TTS_VOICES = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algenib', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Algieba', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sulafat', 'Alnilam', 'Rasalgethi', 'Sadachbia', 'Sadaltager'];
+const GEMINI_TTS_VOICES = ['Zephyr', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algenib', 'Despina', 'Erinome', 'Laomedeia', 'Achernar', 'Algieba', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sulafat', 'Alnilam', 'Rasalgethi', 'Sadachbia', 'Sadaltager'];
 function pcmToWav(pcm, sampleRate = 24000) {
   const header = Buffer.alloc(44);
   header.write('RIFF', 0);
@@ -3877,8 +3885,8 @@ async function geminiTTS(text, voiceName) {
 // ==================== Mode Live — suara realtime Gemini Live ====================
 // Satu sesi WebSocket audio <-> audio ke model gemini-4-live (rilis 2 Des
 // 2026; model Live 2.5/2.0 sudah pensiun): mic HP (PCM 16 kHz) masuk,
-// suara Nadia (PCM 24 kHz, suara Kore) mengalir keluar, tanpa STT/TTS
-// terpisah. Server VAD + barge-in bawaan: pengguna bisa memotong Nadia
+// suara Nusa (PCM 24 kHz, suara Puck) mengalir keluar, tanpa STT/TTS
+// terpisah. Server VAD + barge-in bawaan: pengguna bisa memotong Nusa
 // di tengah bicara (serverContent.interrupted -> aplikasi flush playback).
 // Jalur turn-based lama (Whisper -> chat -> TTS MP3) TIDAK DIUBAH dan tetap
 // jadi cadangan — Live hanya menambah, bukan mengganti.
@@ -3897,7 +3905,7 @@ async function geminiTTS(text, voiceName) {
 function loadLiveSDK() {
   // Seam uji: harness (run-server.cjs) menyuntikkan SDK mock ke sini
   // supaya tes tidak memanggil API Google asli.
-  if (global.__NADIA_LIVE_SDK) return global.__NADIA_LIVE_SDK;
+  if (global.__NUSA_LIVE_SDK) return global.__NUSA_LIVE_SDK;
   try { return require('@google/genai'); } catch (_) { return null; }
 }
 // Backoff sambung ulang Mode Live: percobaan pertama 0,3 detik (sesi
@@ -3910,18 +3918,18 @@ function loadLiveSDK() {
 // robot (TTS jalur lama habis kuota). Mandat Chandra: Mode Live utama
 // dan permanen — pulih sendiri, tidak menyerah, tidak pakai toggling.
 // Jeda bisa di-override lewat env hanya untuk harness uji.
-const LIVE_RECONNECT_DELAYS = (process.env.NADIA_LIVE_RECONNECT_DELAYS_MS || '300,2000,5000,10000,20000')
+const LIVE_RECONNECT_DELAYS = (envNusa('LIVE_RECONNECT_DELAYS_MS') || '300,2000,5000,10000,20000')
   .split(',').map((s) => parseInt(s, 10)).filter((n) => Number.isFinite(n) && n >= 0);
-const LIVE_RECONNECT_MAX_DELAY = parseInt(process.env.NADIA_LIVE_RECONNECT_MAX_DELAY_MS || '30000', 10) || 30000;
-const LIVE_STABLE_MS = parseInt(process.env.NADIA_LIVE_STABLE_MS || '30000', 10) || 30000;
+const LIVE_RECONNECT_MAX_DELAY = parseInt(envNusa('LIVE_RECONNECT_MAX_DELAY_MS') || '30000', 10) || 30000;
+const LIVE_STABLE_MS = parseInt(envNusa('LIVE_STABLE_MS') || '30000', 10) || 30000;
 // Rollover proaktif: Google menutup sesi Live setelah ~120 detik tanpa
 // aktivitas bicara (1008) dan koneksi ~10 menit (GoAway). Daripada
 // menunggu ditutup lalu tampil "menyambung ulang", server mengganti
 // sesi sendiri SEBELUM batas itu saat sedang diam — diam-diam, tanpa
 // live_recovering/status, dengan handle resumption + histori, dan
 // audio mic selama pergantian dibuffer lalu diputar ke sesi baru.
-const LIVE_IDLE_ROLLOVER_MS = parseInt(process.env.NADIA_LIVE_IDLE_ROLLOVER_MS || '100000', 10) || 100000;
-const LIVE_AGE_ROLLOVER_MS = parseInt(process.env.NADIA_LIVE_AGE_ROLLOVER_MS || '510000', 10) || 510000;
+const LIVE_IDLE_ROLLOVER_MS = parseInt(envNusa('LIVE_IDLE_ROLLOVER_MS') || '100000', 10) || 100000;
+const LIVE_AGE_ROLLOVER_MS = parseInt(envNusa('LIVE_AGE_ROLLOVER_MS') || '510000', 10) || 510000;
 const LIVE_AUDIO_BUFFER_MAX = 40; // ~4 detik chunk 100 ms
 const LIVE_AUDIO_BUFFER_MAX_AGE_MS = 6000;
 // Frame berkala yang diteruskan ke sesi Live dibatasi satu per 5 detik
@@ -3930,7 +3938,7 @@ const LIVE_AUDIO_BUFFER_MAX_AGE_MS = 6000;
 // Google jauh lebih pendek. Frame look_and_answer (force) tidak
 // dibatasi — itu satu frame yang memang diminta untuk dijawab.
 const LIVE_FRAME_MIN_MS = (() => {
-  const n = parseInt(process.env.NADIA_LIVE_FRAME_MIN_MS || '5000', 10);
+  const n = parseInt(envNusa('LIVE_FRAME_MIN_MS') || '5000', 10);
   return Number.isFinite(n) && n >= 0 ? n : 5000;
 })();
 function liveReconnectDelay(attempt) {
@@ -3958,7 +3966,7 @@ function scheduleLiveReconnect(ws, L, why) {
       message: 'Mode Live terputus — menyambung ulang sendiri…',
     }));
     // Tanpa state PROCESSING: status "Memproses…" yang berkedip tiap
-    // putus singkat membuat Nadia terasa sering menyambung ulang.
+    // putus singkat membuat Nusa terasa sering menyambung ulang.
     // Aplikasi menampilkan status hanya bila belum pulih >6 detik.
   } catch (_) {}
   L.reconnectTimer = setTimeout(() => {
@@ -3973,10 +3981,10 @@ function scheduleLiveReconnect(ws, L, why) {
 }
 // Setelah alat penutup sesi (musik/rekam) dieksekusi di Live, sesi ditutup
 // supaya aplikasi kembali ke kontrol turn-based (satu mic, satu
-// pemakaian) — tapi tunggu pengakuan lisan Nadia selesai (turnComplete).
+// pemakaian) — tapi tunggu pengakuan lisan Nusa selesai (turnComplete).
 // Kalau turnComplete tidak kunjung datang, tutup paksa setelah batas ini.
 // Alat keluarga kamera tidak memakai ini: sesinya tetap hidup.
-const LIVE_DEVICE_CLOSE_TIMEOUT_MS = parseInt(process.env.NADIA_LIVE_DEVICE_CLOSE_TIMEOUT_MS || '4000', 10) || 4000;
+const LIVE_DEVICE_CLOSE_TIMEOUT_MS = parseInt(envNusa('LIVE_DEVICE_CLOSE_TIMEOUT_MS') || '4000', 10) || 4000;
 function clearLiveDeviceCloseTimer(L) {
   if (L && L.deviceCloseTimer) { clearTimeout(L.deviceCloseTimer); L.deviceCloseTimer = null; }
 }
@@ -4003,7 +4011,7 @@ function scheduleLiveDeviceClose(ws, L) {
 // ditahan masa tenggang (default 60 detik) berkunci client-id persisten
 // dari aplikasi; WS baru dengan client-id sama memasang lagi sesi yang
 // sama (konteks utuh, tanpa sesi Google baru).
-const LIVE_REATTACH_GRACE_MS = parseInt(process.env.NADIA_LIVE_REATTACH_GRACE_MS || '60000', 10) || 60000;
+const LIVE_REATTACH_GRACE_MS = parseInt(envNusa('LIVE_REATTACH_GRACE_MS') || '60000', 10) || 60000;
 const liveSessionsByClient = new Map(); // clientId -> L
 function detachLiveSession(ws, L) {
   L.detachedAt = Date.now();
@@ -4044,13 +4052,13 @@ function liveResumptionHandleIsFresh() {
 // ke aplikasi, kembali ke LISTENING. Perintah lokal yang diucapkan di mode
 // Live tetap ditangani server seperti turn biasa. Keluarga kamera
 // (buka/tutup kamera, lihat, foto) TIDAK menutup sesi — frame kamera
-// mengalir masuk ke sesi dan suara Kore tetap hidup (permintaan Chandra
+// mengalir masuk ke sesi dan suara Puck tetap hidup (permintaan Chandra
 // 2026-12-12). Musik, rekam suara/video, dan berhenti tetap menutup sesi
 // supaya aplikasi kembali ke kontrol turn-based. Perintah berhenti TIDAK
 // masuk histori, sama seperti jalur turn-based.
 // Sinyal hidup sesi Live ke aplikasi: transkrip masuk (termasuk lirik /
 // giliran [DIAM]), transkrip/audio model, tool call, dan turnComplete
-// semuanya membuktikan sesi Google masih hidup walau Nadia diam.
+// semuanya membuktikan sesi Google masih hidup walau Nusa diam.
 // Tanpa sinyal ini watchdog aplikasi mengira sesi mati setiap kali
 // model diam (mis. [DIAM] untuk lirik saat musik jalan) lalu me-restart
 // sesi berulang-ulang, dan perintah Chandra jatuh ke celah restart
@@ -4067,24 +4075,24 @@ function sendLiveAlive(ws, L, force) {
 }
 
 // Perintah yang tertanam di transkrip bercampur lirik: saat musik jalan
-// transkrip masuk sering berbunyi "[lirik...] Nadia jeda musiknya
+// transkrip masuk sering berbunyi "[lirik...] Nusa jeda musiknya
 // [lirik...]" sehingga regex perintah terjangkar penuh gagal dan model
 // menjawab [DIAM] — perintah Chandra hilang. Cari frasa perintah yang
 // spesifik (volume/musik) di mana pun dalam giliran; frasanya cukup khas
 // sehingga lirik biasa tidak memicunya. Hanya volume + kontrol musik
 // (aman & bisa dibatalkan), bukan berhenti tidur/kamera/rekam.
 const EMBEDDED_COMMAND_RES = [
-  /(?:nadia|nadya|dia)?[\s,]*(?:tolong\s+)?(?:kecilkan|kecilin|kecilan|perkecil|pelankan|pelanin|kurangi|turunkan|rendahkan|lirihkan|besarkan|besarin|perbesar|keraskan|kerasin|naikkan|naikin|tingkatkan|gedein|kencangkan)\s+(?:volume|volum|volome|polume|suara)(?:nya|mu)?/i,
+  /(?:nusa)?[\s,]*(?:tolong\s+)?(?:kecilkan|kecilin|kecilan|perkecil|pelankan|pelanin|kurangi|turunkan|rendahkan|lirihkan|besarkan|besarin|perbesar|keraskan|kerasin|naikkan|naikin|tingkatkan|gedein|kencangkan)\s+(?:volume|volum|volome|polume|suara)(?:nya|mu)?/i,
   /(?:volume|suara)(?:nya|mu)?\s+(?:ke\s+|jadi\s+|di\s+)?(?:\d{1,3}|maksimal|maksimum|penuh|normal|setengah)(?:\s*persen)?/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:jeda|jedah|pause|tunda)\s+(?:musik|lagu)(?:nya)?/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:berhenti|berenti|berhentiin|stop|setop|matikan|hentikan)\s+(?:musik|lagu)(?:nya)?/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:lanjutkan|putar lagi)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nusa)?[\s,]*(?:jeda|jedah|pause|tunda)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nusa)?[\s,]*(?:berhenti|berenti|berhentiin|stop|setop|matikan|hentikan)\s+(?:musik|lagu)(?:nya)?/i,
+  /(?:nusa)?[\s,]*(?:lanjutkan|putar lagi)\s+(?:musik|lagu)(?:nya)?/i,
   // Cari/ganti/putar lagu tertanam di lirik: judul diambil sampai
   // akhir giliran (maks ~8 kata) — "…cari lagu dangdut koplo…".
-  /(?:nadia|nadya|dia)?[\s,]*(?:cari|carikan|ganti|gantikan|putar|putarkan|mainkan)\s+(?:lagu|musik)(?:nya)?(?:\s+(?:jadi|ke|dengan))?\s+\S+(?:\s+\S+){0,7}/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:cari|carikan|ganti)\s+(?:lagu|musik)(?:nya)?\b/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:lagu berikutnya|ganti lagu|cari lagu lain|next lagu)/i,
-  /(?:nadia|nadya|dia)?[\s,]*(?:tolong\s+)?(?:tonton|nonton|carikan\s+video|cari\s+video)\s+\S+(?:\s+\S+){0,7}/i,
+  /(?:nusa)?[\s,]*(?:cari|carikan|ganti|gantikan|putar|putarkan|mainkan)\s+(?:lagu|musik)(?:nya)?(?:\s+(?:jadi|ke|dengan))?\s+\S+(?:\s+\S+){0,7}/i,
+  /(?:nusa)?[\s,]*(?:cari|carikan|ganti)\s+(?:lagu|musik)(?:nya)?\b/i,
+  /(?:nusa)?[\s,]*(?:lagu berikutnya|ganti lagu|cari lagu lain|next lagu)/i,
+  /(?:nusa)?[\s,]*(?:tolong\s+)?(?:tonton|nonton|carikan\s+video|cari\s+video)\s+\S+(?:\s+\S+){0,7}/i,
 ];
 function extractEmbeddedLiveCommand(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -4096,21 +4104,21 @@ function extractEmbeddedLiveCommand(text) {
   return null;
 }
 
-// Ucapan yang jelas ditujukan ke Nadia di tengah musik/lirik:
-// "…[lirik] Nadia, jam berapa sekarang [lirik]…" -> bagian dari nama
-// Nadia sampai akhir. Dipakai untuk meminta model menjawab ulang
+// Ucapan yang jelas ditujukan ke Nusa di tengah musik/lirik:
+// "…[lirik] Nusa, jam berapa sekarang [lirik]…" -> bagian dari nama
+// Nusa sampai akhir. Dipakai untuk meminta model menjawab ulang
 // bila giliran itu ditelan [DIAM] — perintah/pertanyaan UMUM apa pun
 // (kamera, catatan, jadwal, obrolan), bukan hanya musik/volume.
 function extractAddressedSpeech(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
-  const m = /(?:^|\s)(nadia|nadya)[\s,]+(.+)$/i.exec(t);
+  const m = /(?:^|\s)(nusa)[\s,]+(.+)$/i.exec(t);
   if (m) {
     const rest = (m[2] || '').trim();
-    if (!rest) return 'Nadia';
+    if (!rest) return 'Nusa';
     if (rest.split(/\s+/).filter(Boolean).length < 1) return null;
-    return 'Nadia, ' + rest;
+    return 'Nusa, ' + rest;
   }
-  if (/^(?:nadia|nadya)[.!?…\s]*$/i.test(t)) return 'Nadia';
+  if (/^(?:nusa)[.!?…\s]*$/i.test(t)) return 'Nusa';
   // Konsep Chandra: bicara langsung dijawab, tanpa memanggil nama
   // dulu — juga di tengah musik. Perintah/pertanyaan jelas tanpa
   // nama ("tolong catat...", "jam berapa sekarang", "apa kabar")
@@ -4122,17 +4130,17 @@ function extractAddressedSpeech(text) {
 
 
 // Gerbang lirik/gema (keluhan Chandra 2026-12-16 12:55: setelah mic
-// diperbaiki Nadia malah terlalu mudah mendengar — lirik lagu dan
+// diperbaiki Nusa malah terlalu mudah mendengar — lirik lagu dan
 // gema suaranya sendiri dari sound Bluetooth dekat mic dianggap
 // perintah, dia menyela terus dan memutar lagu dari potongan lirik).
-// Selagi musik jalan (atau baru saja jalan / Nadia baru bicara),
+// Selagi musik jalan (atau baru saja jalan / Nusa baru bicara),
 // jawaban + alat model DITAHAN sampai ucapan masuk jelas ditujukan
-// ke Nadia: menyebut nama "Nadia" atau perintah jelas. Lirik/gema
+// ke Nusa: menyebut nama "Nusa" atau perintah jelas. Lirik/gema
 // dibuang diam-diam di akhir giliran, tanpa balon/histori/alat.
 function speechWords(text) {
   return String(text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
 }
-function isEchoOfNadia(L, text) {
+function isEchoOfNusa(L, text) {
   const w = speechWords(text);
   if (w.length < 3 || !L || !Array.isArray(L.recentModelTexts)) return false;
   const now = Date.now();
@@ -4156,13 +4164,13 @@ function rememberModelText(L, text) {
 // Gerbang tidak boleh membuang Chandra di tengah musik (keluhan
 // 2026-12-16: minta lagu akustik dibuang/salah dengar). Ucapan yang
 // mengandung kata permintaan/topik perintah di mana pun kalimat
-// dianggap ditujukan ke Nadia; hanya gema terbukti suara Nadia
-// sendiri yang tetap dibuang (isEchoOfNadia di liveGateDrop).
+// dianggap ditujukan ke Nusa; hanya gema terbukti suara Nusa
+// sendiri yang tetap dibuang (isEchoOfNusa di liveGateDrop).
 const CLEAR_INTENT_RE = /^(tolong|coba|apa|siapa|kapan|di ?mana|bagaimana|kenapa|berapa|tonton|nonton|carikan|cari|putar|minta|pengen|ingin|mau|lagu|musik|ganti|aku|saya|halo|hai|hei)\b|\b(catat|ingatkan|jadwal|catatan|pengingat|hapus (catatan|jadwal)|buka kamera|tutup kamera|lihat ini|foto saya|rekam (suara|video)|berhenti rekam|jam berapa|cuaca|berita|lagu|musik|akustik|volume|kamera|lokasi saya|minta|pengen|carikan|tolong)\b/i;
-function isAddressedToNadia(text, ws) {
+function isAddressedToNusa(text, ws) {
   const t = String(text || '').trim();
   if (!t) return false;
-  if (/\b(nadia|nadya)\b/i.test(t)) return true;
+  if (/\b(nusa)\b/i.test(t)) return true;
   if (/^(halo|hai|hei|assalamualaikum|tunggu|sebentar|stop|berhenti)\b/i.test(t)) return true; // sapaan / selaan Chandra
   if (extractEmbeddedLiveCommand(t)) return true;
   if (parseVolumeCommand(t, ws ? { musicPlaying: Boolean(ws._musicPlaying || (ws._musicPlayingUntil && Date.now() < ws._musicPlayingUntil)), recentVolume: Boolean(ws._lastVolumeCmdAt && Date.now() - ws._lastVolumeCmdAt < 120000) } : null) || parseMusicCommand(t)) return true;
@@ -4173,11 +4181,11 @@ function isAddressedToNadia(text, ws) {
 function liveGateActive(ws, L) {
   const now = Date.now();
   if (L && L.systemTurnUntil && now < L.systemTurnUntil) return false;
-  // Musik (termasuk ekor jeda-redam) ATAU Nadia baru saja bicara:
+  // Musik (termasuk ekor jeda-redam) ATAU Nusa baru saja bicara:
   // gema suaranya sendiri dari speaker Bluetooth dekat mic HP tidak
-  // boleh dijawab/ditampilkan (Nadia bicara terus-menerus, teks
+  // boleh dijawab/ditampilkan (Nusa bicara terus-menerus, teks
   // muncul sendiri — keluhan Chandra 2026-12-16). Ucapan yang jelas
-  // ditujukan ke Nadia tetap lolos lewat isAddressedToNadia.
+  // ditujukan ke Nusa tetap lolos lewat isAddressedToNusa.
   if (ws._musicPlaying || (ws._musicPlayingUntil && now < ws._musicPlayingUntil)) return true;
   if (L && L.lastModelAudioAt && now - L.lastModelAudioAt < 6000) return true;
   return false;
@@ -4187,29 +4195,29 @@ function musicPlayingNow(ws) {
 }
 // Latensi (Chandra 2026-12-16 13:41 "responnya lambat"): jawaban
 // TIDAK lagi ditahan sampai akhir giliran hanya karena gerbang
-// aktif (jendela gema 6 detik setelah Nadia bicara menahan hampir
+// aktif (jendela gema 6 detik setelah Nusa bicara menahan hampir
 // semua balasan obrolan biasa — Chandra bicara tanpa menyebut nama,
 // jadi tidak "ditujukan" menurut kata kunci). Token+audio mengalir
 // SEGERA; hanya ditahan/dibuang bila transkrip masuk SUDAH terbukti
-// gema suara Nadia sendiri, atau lirik (musik jalan + transkrip
-// sudah masuk + bukan ditujukan ke Nadia) sebelum model mulai
+// gema suara Nusa sendiri, atau lirik (musik jalan + transkrip
+// sudah masuk + bukan ditujukan ke Nusa) sebelum model mulai
 // menjawab. Bila bukti baru muncul belakangan, balon transkrip +
 // histori tetap dibuang di liveFinalizeTurn (liveGateDrop).
 function liveGateProvenDrop(ws, L) {
   const userText = (L.userText || '').trim();
   if (!userText) return false; // belum ada bukti apa-apa: alirkan
-  if (isEchoOfNadia(L, userText)) return true;
-  if (musicPlayingNow(ws) && !isAddressedToNadia(userText, ws)) return true;
+  if (isEchoOfNusa(L, userText)) return true;
+  if (musicPlayingNow(ws) && !isAddressedToNusa(userText, ws)) return true;
   return false;
 }
 function liveGateDrop(ws, L, userText, modelText) {
   if (!userText && !modelText) return false;
-  if (userText && isEchoOfNadia(L, userText)) return true; // gema suara sendiri
+  if (userText && isEchoOfNusa(L, userText)) return true; // gema suara sendiri
   const now = Date.now();
   const music = Boolean(ws._musicPlaying || (ws._musicPlayingUntil && now < ws._musicPlayingUntil));
   if (!music) return false; // jendela gema hanya menahan; bukan gema = lolos
-  if (userText && isAddressedToNadia(userText, ws)) return false;
-  return true; // musik jalan + bukan ditujukan ke Nadia = lirik/gema
+  if (userText && isAddressedToNusa(userText, ws)) return false;
+  return true; // musik jalan + bukan ditujukan ke Nusa = lirik/gema
 }
 
 // Anti balasan dobel: dua giliran model berurutan dengan isi mirip
@@ -4232,14 +4240,14 @@ function isNearDuplicateReply(L, userText, modelText) {
   if (b.length > a.length + 2 && !/[.!?…]$/.test(String(L.lastReplyText).trim())) return false;
   const u = String(userText || '').trim();
   if (!u) return true;
-  if (isEchoOfNadia(L, u)) return true;
+  if (isEchoOfNusa(L, u)) return true;
   if (CAMERA_CLOSE_RE.test(u) || CAMERA_OPEN_RE.test(u)) return true;
   return false;
 }
-// Audio suara Nadia ke aplikasi: biner (0x02 + PCM16 24 kHz) bila
+// Audio suara Nusa ke aplikasi: biner (0x02 + PCM16 24 kHz) bila
 // aplikasi membuktikan mendukungnya (?bin=1), selain itu JSON base64
 // seperti semula. PCM-nya persis sama, bungkusnya 25% lebih ringkas
-// (hemat data wifi Chandra 2026-12-17, kualitas Kore tidak berubah).
+// (hemat data wifi Chandra 2026-12-17, kualitas Puck tidak berubah).
 function sendLiveAudioOut(ws, base64Data) {
   if (ws._binaryAudio) {
     const pcm = Buffer.from(base64Data, 'base64');
@@ -4273,9 +4281,9 @@ function liveFinalizeTurn(ws) {
   L.heldAudio = [];
   L.diamTail = '';
   sendLiveAlive(ws, L, true); // giliran selesai (termasuk [DIAM]) = sesi hidup
-  if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
+  if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nusa — dibuang diam-diam');
   else if (refusalTurn) console.log('[live] Penolakan generik model dibuang — tidak tampil/bunyi/histori');
-  else if (nadiaStandby(ws, L) && !isWakeCall(userText)) { /* audio siaga dibuang */ }
+  else if (nusaStandby(ws, L) && !isWakeCall(userText)) { /* audio siaga dibuang */ }
   else if (gateDrop) { /* audio tertahan lirik/gema dibuang, tidak diputar */ }
   else if (heldAudio.length) {
     for (const data of heldAudio) sendLiveAudioOut(ws, data);
@@ -4292,12 +4300,12 @@ function liveFinalizeTurn(ws) {
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
   }
-  if (refusalTurn && !(nadiaStandby(ws, L) && !isWakeCall(userText))) {
+  if (refusalTurn && !(nusaStandby(ws, L) && !isWakeCall(userText))) {
     // Sesi Google sudah tercemar konteks penolakan: buang handle
     // resumption, mulai sesi segar (histori bersih dari penolakan),
     // dan antre ulang ucapan Chandra SEKALI supaya dijawab normal
     // Bahasa Indonesia. Kamera yang terbuka dilanjutkan sesi baru
-    // (liveSetupReady), jadi Nadia tetap bisa melihat bila ditanya.
+    // (liveSetupReady), jadi Nusa tetap bisa melihat bila ditanya.
     // Penolakan kedua untuk ucapan yang sama tidak diulang lagi
     // (anti putaran): jawab jujur singkat sebagai teks saja.
     const recoveryKey = userText.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -4343,19 +4351,19 @@ function liveFinalizeTurn(ws) {
     return;
   }
   // Siaga "ngobrol dulu": semua ucapan diabaikan total (tidak
-  // tampil/bunyi/histori/alat) sampai Chandra memanggil Nadia.
-  if (nadiaStandby(ws, L) && !isWakeCall(userText)) {
+  // tampil/bunyi/histori/alat) sampai Chandra memanggil Nusa.
+  if (nusaStandby(ws, L) && !isWakeCall(userText)) {
     console.log('[live] Siaga ngobrol dulu — ucapan diabaikan:', userText.slice(0, 40));
     L.deviceContext = null;
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
   }
-  if (nadiaStandby(ws, L) && isWakeCall(userText)) {
-    setNadiaStandby(ws, L, false);
-    console.log('[live] Dipanggil Nadia — siaga selesai, lanjut ngobrol');
+  if (nusaStandby(ws, L) && isWakeCall(userText)) {
+    setNusaStandby(ws, L, false);
+    console.log('[live] Dipanggil Nusa — siaga selesai, lanjut ngobrol');
   }
   if (userText && isStandbyCommand(userText)) {
-    setNadiaStandby(ws, L, true);
+    setNusaStandby(ws, L, true);
     const ack = (!diamTurn && modelText && !refusalTurn)
       ? modelText : 'Siap, saya diam dulu, Chandra.';
     sharedHistory.push({ role: 'user', content: userText });
@@ -4367,7 +4375,7 @@ function liveFinalizeTurn(ws) {
     L.lastReplyText = ack;
     L.lastReplyAt = Date.now();
     L.deviceContext = null;
-    console.log('[live] Ngobrol dulu — Nadia diam siaga sampai dipanggil');
+    console.log('[live] Ngobrol dulu — Nusa diam siaga sampai dipanggil');
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
   }
@@ -4409,13 +4417,13 @@ function liveFinalizeTurn(ws) {
     // aplikasi). Lewati bila alat model sudah menjalankannya giliran ini.
     const deviceAlreadyUsed = deviceUsedThisTurn;
     // Perintah tertanam di transkrip bercampur lirik (musik jalan):
-    // regex terjangkar gagal pada "[lirik] Nadia jeda musiknya", jadi
+    // regex terjangkar gagal pada "[lirik] Nusa jeda musiknya", jadi
     // coba juga frasa perintah yang diekstrak dari tengah giliran —
     // termasuk saat model menjawab [DIAM] untuk giliran itu.
     embeddedCmd = deviceAlreadyUsed ? null : extractEmbeddedLiveCommand(userText);
     // Balon/histori cukup perintahnya saja, bukan lirik yang ikut tertranskrip.
     const shownCmdText = embeddedCmd || userText;
-    // Volume: slider bergerak, sesi Live tetap hidup, pengakuan Kore
+    // Volume: slider bergerak, sesi Live tetap hidup, pengakuan Puck
     // sudah terdengar; balon persen dikirim aplikasi dari pesan set_volume.
     if (!deviceAlreadyUsed && (handleVolumeCommand(ws, userText, { live: true }) ||
         (embeddedCmd && handleVolumeCommand(ws, embeddedCmd, { live: true })))) {
@@ -4443,7 +4451,7 @@ function liveFinalizeTurn(ws) {
       stopLiveSession(ws, 'command');
       return;
     }
-    // Keluarga kamera: jalankan diam-diam (pengakuan lisan Nadia yang
+    // Keluarga kamera: jalankan diam-diam (pengakuan lisan Nusa yang
     // terdengar), sesi tetap hidup, giliran lanjut difinalisasi normal.
     // Rekam video tetap menutup sesi seperti sebelumnya.
     // Alat model sudah menjalankan perintah perangkat giliran ini:
@@ -4459,21 +4467,21 @@ function liveFinalizeTurn(ws) {
     }
     if (lv || cam) console.log('[live] Perintah kamera di Live, sesi tetap hidup:', userText.slice(0, 40));
   }
-  // Giliran ditelan [DIAM] padahal Chandra jelas bicara ke Nadia
+  // Giliran ditelan [DIAM] padahal Chandra jelas bicara ke Nusa
   // (nama disebut) selagi musik jalan / ada perintah tertanam:
   // jangan hilang — minta model menjawab ucapan itu sekarang lewat
   // teks (alat kamera/catatan/jadwal/musik tetap bisa dipanggil
   // model). Sekali per giliran; giliran suntikan ditandai supaya
-  // tidak berputar. Lirik murni tanpa nama Nadia tidak memicu ini.
+  // tidak berputar. Lirik murni tanpa nama Nusa tidak memicu ini.
   // Juga sesudah musik BERHENTI (manual/perintah): model kadang masih
   // menjawab [DIAM] karena konteks musik, ucapan Chandra berikutnya
   // tidak boleh hilang (keluhan 2026-12-17). extractAddressedSpeech
-  // yang menjaga: hanya ucapan jelas ditujukan ke Nadia yang diselamatkan.
+  // yang menjaga: hanya ucapan jelas ditujukan ke Nusa yang diselamatkan.
   if (diamTurn && userText && !L.reaskedDiamTurn) {
     const addressed = extractAddressedSpeech(userText);
     if (addressed && L.session && L.active && !L.closedByUser) {
       L.reaskedDiamTurn = true;
-      console.log('[live] [DIAM] padahal ditujukan ke Nadia di tengah musik — minta jawab ulang:', addressed.slice(0, 60));
+      console.log('[live] [DIAM] padahal ditujukan ke Nusa di tengah musik — minta jawab ulang:', addressed.slice(0, 60));
       sharedHistory.push({ role: 'user', content: addressed });
       if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
       saveHistory(sharedHistory);
@@ -4513,7 +4521,7 @@ function liveFinalizeTurn(ws) {
   L.deviceContext = null;
   // Baris ini hanya tercapai kalau sesi masih terbuka (perintah berhenti /
   // lokal sudah return lebih awal di atas): selalu beri tahu aplikasi bahwa
-  // Nadia kembali MENDENGARKAN — termasuk setelah interupsi tanpa transkrip
+  // Nusa kembali MENDENGARKAN — termasuk setelah interupsi tanpa transkrip
   // (hadActivity false). Dulu, giliran tanpa aktivitas tidak mengirim state
   // sama sekali, jadi aplikasi diam tanpa status baru setelah interupsi.
   ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
@@ -4525,7 +4533,7 @@ function liveFinalizeTurn(ws) {
 // diterbitkan), kedaluwarsa (2 jam), atau ditolak — jadi sesi baru
 // SELALU diberi transkrip ringkas dari sharedHistory (maks 20 pesan =
 // 10 giliran, sama seperti batas lama) di system instruction-nya,
-// supaya Nadia tidak lupa percakapan sebelumnya setelah putus-sambung.
+// supaya Nusa tidak lupa percakapan sebelumnya setelah putus-sambung.
 // Topik yang diminta dilupakan (mie ayam/kacamata/dll) ikut disaring
 // seperti loadHistory. Hanya teks; audio tidak pernah disimpan.
 function liveHistoryContext() {
@@ -4533,7 +4541,7 @@ function liveHistoryContext() {
   if (!turns.length) return '';
   const lines = turns.map((m) => {
     const t = String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-    return (m.role === 'user' ? 'Chandra: ' : 'Nadia: ') + t;
+    return (m.role === 'user' ? 'Chandra: ' : 'Nusa: ') + t;
   });
   let block = '\n\n[Riwayat percakapan sebelumnya — untuk konteks saja, JANGAN dijawab ulang atau diulangi:]\n' + lines.join('\n');
   if (block.length > 4000) block = block.slice(0, 4000);
@@ -4571,7 +4579,7 @@ function liveSavePartialTurn(ws) {
 
 // Satu pesan dari sesi Live API: audio model, transkrip, tool call,
 // interupsi, GoAway, resumption. Transkrip masuk bertahap (incremental):
-// inputTranscription = ucapan pengguna, outputTranscription = ucapan Nadia
+// inputTranscription = ucapan pengguna, outputTranscription = ucapan Nusa
 // (dikirim juga sebagai 'token' supaya balonnya mengalir seperti biasa).
 // Untuk modality AUDIO, bagian modelTurn berisi inlineData (audio); bagian
 // teks di sana tidak diharapkan — kalau ada, tetap diteruskan sebagai token.
@@ -4606,7 +4614,7 @@ function liveHoldModelText(ws, L, t) {
   // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
   // sudah terbukti lirik/gema; selain itu mengalir segera.
   if (liveGateProvenDrop(ws, L)) return;
-  if (nadiaStandby(ws, L) && !isWakeCall(L.userText)) return;
+  if (nusaStandby(ws, L) && !isWakeCall(L.userText)) return;
   if (!couldBeDiamMarker(L.heldTokens) && !couldBeGenericRefusal(L.heldTokens)) liveFlushHeld(ws, L);
 }
 function handleLiveMessage(ws, msg) {
@@ -4647,7 +4655,7 @@ function handleLiveMessage(ws, msg) {
     // hasilnya kalau sesi sudah berganti atau sudah ada interupsi sesudahnya.
     const sessionAtCall = L.session;
     const callAt = Date.now();
-    const standbyAtCall = nadiaStandby(ws, L) && !isWakeCall(L.userText);
+    const standbyAtCall = nusaStandby(ws, L) && !isWakeCall(L.userText);
     const turnSeqAtCall = L.turnSeq || 0;
     // Konteks alat per giliran Live: penjaga satu perintah perangkat;
     // liveSession dipakai look_and_answer untuk menunggu frame masuk ke
@@ -4667,14 +4675,14 @@ function handleLiveMessage(ws, msg) {
     if ((L.modelText || '').trim()) toolCtx.ackAlreadySpoken = true;
     (async () => {
       // Gerbang lirik untuk alat: HANYA selagi musik jalan, alat
-      // hanya jalan bila ucapan jelas ditujukan ke Nadia. Transkrip
+      // hanya jalan bila ucapan jelas ditujukan ke Nusa. Transkrip
       // masuk bisa telat dari tool call, jadi tunggu sebentar lalu
-      // nilai. Di luar musik (termasuk jendela gema setelah Nadia
+      // nilai. Di luar musik (termasuk jendela gema setelah Nusa
       // bicara) alat jalan segera tanpa tunggu 700 ms.
-      if ((musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) || standbyAtCall) {
+      if ((musicPlayingNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall) {
         await new Promise((r) => setTimeout(r, 700));
       }
-      if ((musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) ||
+      if ((musicPlayingNow(ws) && !isAddressedToNusa(L.userText)) ||
           (standbyAtCall && ((L.turnSeq || 0) !== turnSeqAtCall || !isWakeCall(L.userText)))) {
         console.log('[gate] Alat dari lirik/gema/siaga ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
         try {
@@ -4694,14 +4702,14 @@ function handleLiveMessage(ws, msg) {
         const result = await runToolCall(name, fc.args || {}, toolCtx);
         // Hanya alat penutup sesi (musik/rekam) yang menutup Live setelah
         // pengakuan; keluarga kamera membiarkan sesi tetap hidup dan
-        // frame kamera mengalir masuk (suara Kore terus yang menjawab).
+        // frame kamera mengalir masuk (suara Puck terus yang menjawab).
         if (isDeviceTool(name) && toolCtx.deviceUsed && !wasUsed && !LIVE_KEEP_CAMERA_TOOLS.has(name)) closingDeviceExecuted = true;
         console.log(`[live] Tool ${name} selesai (${String(result).length} karakter)`);
         responses.push({ id: fc.id, name, response: { result } });
       }
       if (closingDeviceExecuted && ws._live === L && !L.closedByUser) {
         // Perintah musik/rekam sudah jalan di aplikasi. Sesi Live ditutup
-        // setelah pengakuan lisan Nadia selesai (turnComplete di
+        // setelah pengakuan lisan Nusa selesai (turnComplete di
         // liveFinalizeTurn), atau paksa lewat timeout pengaman.
         L.pendingDeviceClose = true;
         scheduleLiveDeviceClose(ws, L);
@@ -4726,26 +4734,26 @@ function handleLiveMessage(ws, msg) {
     sendLiveAlive(ws, L);
   }
   if (sc.interrupted) {
-    // Pengguna memotong Nadia: buang audio yang belum diputar di aplikasi,
+    // Pengguna memotong Nusa: buang audio yang belum diputar di aplikasi,
     // finalisasi giliran dengan transkrip parsial yang sudah terdengar.
     // Stempel waktu interupsi dipakai penjaga epoch tool di atas: hasil
     // tool yang masih jalan saat interupsi tiba harus dilepas, bukan
     // dikirim ke giliran baru.
     L.lastInterruptAt = Date.now();
     // Interupsi dari lirik/gema suara sendiri: JANGAN flush playback
-    // Nadia (dia berhenti bicara terus itu keluhannya) — finalisasi
+    // Nusa (dia berhenti bicara terus itu keluhannya) — finalisasi
     // diam-diam, antrean suara di aplikasi tetap jalan.
     // Barge-in (Chandra 2026-12-16: "tidak bisa dipotong, nyerocos
     // terus"): interupsi dari Google = Chandra bicara, WAJIB flush.
-    // Dulu liveGateActive (audio model <6 dtk = selagi Nadia bicara)
+    // Dulu liveGateActive (audio model <6 dtk = selagi Nusa bicara)
     // + transkrip belum/tidak kata-kunci membuat SEMUA potongan
     // dibuang sebagai "gema". Sekarang hanya interupsi yang TERBUKTI
-    // gema suara Nadia sendiri, atau lirik terbukti selagi musik,
+    // gema suara Nusa sendiri, atau lirik terbukti selagi musik,
     // yang tidak flush. Transkrip kosong/telat = potongan Chandra.
-    const echoInterrupt = isEchoOfNadia(L, L.userText) ||
-      (musicPlayingNow(ws) && (L.userText || '').trim() && !isAddressedToNadia(L.userText, ws));
+    const echoInterrupt = isEchoOfNusa(L, L.userText) ||
+      (musicPlayingNow(ws) && (L.userText || '').trim() && !isAddressedToNusa(L.userText, ws));
     if (echoInterrupt) {
-      console.log('[gate] Interupsi lirik/gema diabaikan — playback Nadia tidak di-flush');
+      console.log('[gate] Interupsi lirik/gema diabaikan — playback Nusa tidak di-flush');
       liveFinalizeTurn(ws);
       return;
     }
@@ -4760,7 +4768,7 @@ function handleLiveMessage(ws, msg) {
         L.lastModelAudioAt = Date.now();
         if (!L.diamFlushed && (couldBeDiamMarker(L.modelText || '') ||
             couldBeGenericRefusal(L.modelText || '') ||
-            (nadiaStandby(ws, L) && !isWakeCall(L.userText)) ||
+            (nusaStandby(ws, L) && !isWakeCall(L.userText)) ||
             liveGateProvenDrop(ws, L))) {
           (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
         } else {
@@ -4783,8 +4791,8 @@ function handleLiveMessage(ws, msg) {
     const incoming = sc.inputTranscription.text;
     const existing = (L.userText || '').trim().toLowerCase();
     if (!(existing && incoming.trim().toLowerCase() === existing)) L.userText += incoming;
-    // Ucapan terbukti ditujukan ke Nadia: lepas jawaban yang ditahan.
-    if (!L.diamFlushed && isAddressedToNadia(L.userText) && !(nadiaStandby(ws, L) && !isWakeCall(L.userText)) && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
+    // Ucapan terbukti ditujukan ke Nusa: lepas jawaban yang ditahan.
+    if (!L.diamFlushed && isAddressedToNusa(L.userText) && !(nusaStandby(ws, L) && !isWakeCall(L.userText)) && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
   }
   if (sc.outputTranscription && typeof sc.outputTranscription.text === 'string') {
     liveHoldModelText(ws, L, sc.outputTranscription.text);
@@ -4792,7 +4800,7 @@ function handleLiveMessage(ws, msg) {
   if (sc.turnComplete) liveFinalizeTurn(ws);
 }
 
-// Aturan khusus sesi Live: Nadia PUNYA alat perintah perangkat dan harus
+// Aturan khusus sesi Live: Nusa PUNYA alat perintah perangkat dan harus
 // memakainya untuk perintah dalam kata-kata apa pun, bukan menolak seolah
 // tidak punya kamera/mata. Kamera masuk ke sesi Live yang sama: selagi
 // kamera terbuka gambar mengalir masuk dan dia bisa melihat; perintah
@@ -4800,7 +4808,7 @@ function handleLiveMessage(ws, msg) {
 // bersama dalam bentuk ini karena di Live ada alur tutup-sesi setelah
 // pengakuan untuk musik/rekam; aturan umum alatnya sendiri sudah ada di
 // SYSTEM_PROMPT.
-const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat. Gambar kamera adalah matamu sendiri: menjelaskan apa yang terlihat bila Chandra bertanya itu tugasmu, BUKAN hal terlarang. JANGAN PERNAH menjawab penolakan generik bahasa Inggris (mengaku hanya model bahasa dan tidak bisa membantu) untuk pertanyaan/perintah biasa, kamera, atau obrolan — selalu jawab Bahasa Indonesia sebagai Nadia, atau [DIAM] bila ucapan itu bukan untukmu. Bila Chandra sedang ngobrol dengan orang lain di dekatnya, jangan ikut menjawab: diam [DIAM] sampai dia memanggil "Nadia" atau jelas bicara kepadamu; sendirian, dia bicara langsung dan kamu jawab. Mode bicaramu mengikuti perintah TERAKHIR Chandra, dalam kata-kata apa pun yang dia pakai — bukan aturan kaku dari contoh: kalau dia menyuruhmu diam/siaga/menunggu/jangan ikut ngobrol, diam sampai dia memanggilmu lagi; kalau dia memanggil/menyuruh lanjut, bangun dan ngobrol terus. Perintah \"ngobrol dulu\" dari Chandra artinya dia mau ngobrol dengan orang lain dulu: akui singkat \"Siap, saya diam dulu, Chandra.\" lalu diam siaga dan abaikan semua ucapan sesudahnya sampai Chandra memanggil \"Nadia\" — panggilan itu membangunkanmu, sapa singkat lalu lanjut ngobrol terus seperti biasa.';
+const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nusa") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat. Gambar kamera adalah matamu sendiri: menjelaskan apa yang terlihat bila Chandra bertanya itu tugasmu, BUKAN hal terlarang. JANGAN PERNAH menjawab penolakan generik bahasa Inggris (mengaku hanya model bahasa dan tidak bisa membantu) untuk pertanyaan/perintah biasa, kamera, atau obrolan — selalu jawab Bahasa Indonesia sebagai Nusa, atau [DIAM] bila ucapan itu bukan untukmu. Bila Chandra sedang ngobrol dengan orang lain di dekatnya, jangan ikut menjawab: diam [DIAM] sampai dia memanggil "Nusa" atau jelas bicara kepadamu; sendirian, dia bicara langsung dan kamu jawab. Mode bicaramu mengikuti perintah TERAKHIR Chandra, dalam kata-kata apa pun yang dia pakai — bukan aturan kaku dari contoh: kalau dia menyuruhmu diam/siaga/menunggu/jangan ikut ngobrol, diam sampai dia memanggilmu lagi; kalau dia memanggil/menyuruh lanjut, bangun dan ngobrol terus. Perintah \"ngobrol dulu\" dari Chandra artinya dia mau ngobrol dengan orang lain dulu: akui singkat \"Siap, saya diam dulu, Chandra.\" lalu diam siaga dan abaikan semua ucapan sesudahnya sampai Chandra memanggil \"Nusa\" — panggilan itu membangunkanmu, sapa singkat lalu lanjut ngobrol terus seperti biasa.';
 
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
@@ -4811,7 +4819,7 @@ const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah 
 // — tidak pernah sebelumnya.
 // Antre teks untuk sesi Live: selagi sesi menyambung ulang/diganti,
 // teks ketik Chandra TIDAK dibuang dan TIDAK dijawab jalur lama
-// (suara cadangan) — diantre (maks 5) dan dijawab Kore begitu sesi
+// (suara cadangan) — diantre (maks 5) dan dijawab Puck begitu sesi
 // siap. Ini inti Mode Live permanen.
 function queueLiveText(ws, text) {
   const t = String(text || '').trim();
@@ -4856,7 +4864,7 @@ function liveSetupReady(ws, L) {
   // Kamera masih terbuka (baru mulai Live selagi panel kamera jalan,
   // atau sesi sambung ulang melewati GoAway/putus): lanjutkan frame ke
   // sesi ini — kirim frame terakhir yang tersimpan kalau masih segar,
-  // dan minta frame baru ke aplikasi. Tanpa ini Nadia buta di sesi
+  // dan minta frame baru ke aplikasi. Tanpa ini Nusa buta di sesi
   // baru sampai cadence frame berikutnya, dan setelah rollover ia
   // bisa mengira kameranya mati. Setup sudah selesai di titik ini,
   // jadi frame aman diteruskan.
@@ -5226,7 +5234,7 @@ function liveOnClose(ws, e) {
   scheduleLiveReconnect(ws, L, 'sesi putus kode ' + closeCode);
 }
 
-// Microsoft Edge TTS id-ID-GadisNeural — Nadia, perempuan, natural, tanpa key/kartu.
+// Microsoft Edge TTS id-ID-GadisNeural — fallback suara Nusa, tetap GadisNeural, tanpa key/kartu.
 // Kecepatan +20% (pilihan Chandra 2026-12-04: "yang ini" untuk sampel cepat 20%) —
 // suara lebih cepat dan audionya lebih pendek sehingga jeda sebelum bicara lebih singkat.
 // Dijalankan lewat library Python edge-tts (CLI), karena paket npm edge-tts
@@ -5237,15 +5245,15 @@ const EDGE_TTS_PY = process.env.EDGE_TTS_PYTHON || 'python3';
 // Hanya untuk pengujian lokal di VM (proxy egress + MITM): di serv00
 // variabel ini TIDAK di-set, jadi edge-tts konek langsung tanpa proxy.
 const EDGE_TTS_PROXY = process.env.EDGE_TTS_PROXY || '';
-async function edgeNadiaTTS(text) {
+async function edgeNusaTTS(text) {
   // Satu call untuk seluruh jawaban — edge-tts memotong teks panjang sendiri
   // secara internal, jadi tidak perlu chunking manual. Teks ditulis ke file
   // .txt sementara: --file adalah INPUT teks, outputnya --write-media.
   // (Jangan tertukar — --file BUKAN output.) Teruji: kalimat pendek 4,15 dtk
   // audio dalam 2,8 dtk; teks ~270 karakter 18,19 dtk audio dalam 17,7 dtk.
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const txt = path.join(os.tmpdir(), `nadia-edge-${stamp}.txt`);
-  const out = path.join(os.tmpdir(), `nadia-edge-${stamp}.mp3`);
+  const txt = path.join(os.tmpdir(), `nusa-edge-${stamp}.txt`);
+  const out = path.join(os.tmpdir(), `nusa-edge-${stamp}.mp3`);
   try {
     fs.writeFileSync(txt, text, 'utf8');
     const args = ['-m', 'edge_tts', '--voice', 'id-ID-GadisNeural', '--rate', '+20%', '--file', txt, '--write-media', out];
@@ -5316,8 +5324,8 @@ async function googleIdTTS(text) {
 // detik dulu menerminasi soket sehat (kode 1006) dan memicu loop
 // "menyambungkan terus". Aplikasi juga ping JSON tiap 20 detik
 // (server balas pong di handler, _lastPongAt ikut diperbarui).
-const WS_HEARTBEAT_MS = parseInt(process.env.NADIA_WS_HEARTBEAT_MS || '12000', 10) || 12000;
-const WS_PONG_TIMEOUT_MS = parseInt(process.env.NADIA_WS_PONG_TIMEOUT_MS || '300000', 10) || 300000;
+const WS_HEARTBEAT_MS = parseInt(envNusa('WS_HEARTBEAT_MS') || '12000', 10) || 12000;
+const WS_PONG_TIMEOUT_MS = parseInt(envNusa('WS_PONG_TIMEOUT_MS') || '300000', 10) || 300000;
 const wsHeartbeatTimer = setInterval(() => {
   for (const client of wss.clients) {
     if (client._lastPongAt && Date.now() - client._lastPongAt > WS_PONG_TIMEOUT_MS) {
@@ -5383,7 +5391,11 @@ wss.on('connection', (ws, req) => {
   try {
     const q = new URL(req.url, 'http://localhost').searchParams;
     const cid = q.get('cid') || '';
-    if (/^[A-Za-z0-9-]{8,64}$/.test(cid)) ws._clientId = cid;
+    // clientId aplikasi baru berawalan nusa-; awalan lama dari aplikasi
+    // sebelumnya tetap diterima dan dinormalkan ke nusa- (akhiran sama)
+    // supaya sambungan lama dan baru tetap satu client-id (satu
+    // sambungan saja, terbaru menang) selama masa peralihan.
+    if (/^[A-Za-z0-9-]{8,64}$/.test(cid)) ws._clientId = cid.replace(/^nadia-/i, 'nusa-');
     const tab = q.get('tab') || '';
     ws._appVer = parseInt(q.get('v') || '0', 10) || 0;
     if (/^[A-Za-z0-9-]{8,64}$/.test(tab)) ws._tabId = tab;
@@ -5502,12 +5514,12 @@ wss.on('connection', (ws, req) => {
           }
           const savedLoc = rememberLocation(ws, msg.lat, msg.lon, msg.ts, msg.accuracy);
           // Nama jalan/daerah titik ini (best-effort, maks. ~5 dtk) supaya
-          // aplikasi bisa menampilkan titik yang diterima Nadia dan
+          // aplikasi bisa menampilkan titik yang diterima Nusa dan
           // Chandra bisa memeriksa akurasinya sendiri.
           const label = await reverseGeocodeLabel(savedLoc.lat, savedLoc.lon);
           if (label && lastKnownLocation === savedLoc) savedLoc.label = label;
           // Konfirmasi ke aplikasi (tanpa menggemakan koordinat) supaya
-          // aplikasi hanya bilang "diterima Nadia" setelah benar-benar
+          // aplikasi hanya bilang "diterima Nusa" setelah benar-benar
           // diterima server, lengkap dengan akurasi + nama daerahnya.
           ws.send(JSON.stringify({
             type: 'location_ack', at: savedLoc.at,
@@ -5516,7 +5528,7 @@ wss.on('connection', (ws, req) => {
           }));
           // Beri tahu sesi Live yang sedang aktif bahwa titik baru saja
           // diterima (tanpa koordinat, tanpa memicu jawaban: turnComplete
-          // false) supaya Nadia tidak bilang "data belum masuk" — alat
+          // false) supaya Nusa tidak bilang "data belum masuk" — alat
           // current_location tetap sumber kebenarannya.
           try {
             const L = ws._live;
@@ -5536,8 +5548,8 @@ wss.on('connection', (ws, req) => {
         // Frame kamera terakhir (pratinjau/mode lihat; hanya memori koneksi,
         // tidak disimpan) dan foto segar (untuk satu giliran saja). Selagi
         // Mode Live aktif dan kamera terbuka, frame juga diteruskan masuk
-        // ke sesi Live sebagai video realtime — Nadia melihat sambil tetap
-        // bersuara Kore. Foto eksplisit diteruskan walau panel sudah
+        // ke sesi Live sebagai video realtime — Nusa melihat sambil tetap
+        // bersuara Puck. Foto eksplisit diteruskan walau panel sudah
         // ditutup (gambar itu sengaja dikirim untuk dilihat).
         if (msg.type === 'frame' && typeof msg.data === 'string') {
           const img = cleanImageData(msg.data);
@@ -5577,7 +5589,7 @@ wss.on('connection', (ws, req) => {
           return;
         }
         // --- Mode Live (suara realtime Gemini Live) ---
-        // live_start: buka sesi Live (model gemini-4-live, suara Kore).
+        // live_start: buka sesi Live (model gemini-4-live, suara Puck).
         // live_stop: tutup sesi. live_audio: PCM 16 kHz dari mic HP
         // (base64) diteruskan ke sesi Live. live_text: pesan ketik yang
         // dijawab lewat suara Live (bukan jalur turn-based).
@@ -5607,7 +5619,7 @@ wss.on('connection', (ws, req) => {
         }
         if (msg.type === 'live_text' && typeof msg.text === 'string' && msg.text.trim()) {
           // Selagi sesi menyambung ulang teks diantre, bukan dibuang
-          // diam-diam (dulu hilang -> Nadia terasa keputus/tidak jawab).
+          // diam-diam (dulu hilang -> Nusa terasa keputus/tidak jawab).
           queueLiveText(ws, msg.text);
           return;
         }
@@ -5621,7 +5633,7 @@ wss.on('connection', (ws, req) => {
           }
           if (handlePendingConfirmation(ws, text)) return;
           // Mode Live permanen: selagi saklar Live nyala, teks tidak
-          // pernah dijawab jalur lama (TTS Kore/Edge — suara berubah).
+          // pernah dijawab jalur lama (TTS Puck/Edge — suara berubah).
           // Perintah regex tetap jalan tanpa teks pengakuan lokal;
           // obrolan diantre/dijawab sesi Live.
           if (ws._liveWanted) {
@@ -5662,7 +5674,7 @@ wss.on('connection', (ws, req) => {
     }
     // Mode Live permanen: audio binary jalur lama (Whisper -> TTS
     // cadangan) tidak pernah diproses selagi saklar Live nyala —
-    // suara Chandra masuk lewat live_audio ke sesi Kore.
+    // suara Chandra masuk lewat live_audio ke sesi Puck.
     if (ws._liveWanted) {
       console.log('[live] Audio jalur lama diabaikan selagi Mode Live nyala');
       return;
@@ -5678,15 +5690,15 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'error', message: 'Suara tidak terdengar jelas. Coba bicara lagi.' }));
         return;
       }
-      if (nadiaStandby(ws, ws._live) && !isWakeCall(text)) {
+      if (nusaStandby(ws, ws._live) && !isWakeCall(text)) {
         console.log('[live] Siaga ngobrol dulu (suara lama) — ucapan diabaikan');
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
         return;
       }
-      if (nadiaStandby(ws, ws._live) && isWakeCall(text)) setNadiaStandby(ws, ws._live, false);
+      if (nusaStandby(ws, ws._live) && isWakeCall(text)) setNusaStandby(ws, ws._live, false);
       ws.send(JSON.stringify({ type: 'transcript', text }));
       if (isStandbyCommand(text)) {
-        setNadiaStandby(ws, ws._live, true);
+        setNusaStandby(ws, ws._live, true);
         ws.send(JSON.stringify({ type: 'reply', text: 'Siap, saya diam dulu, Chandra.' }));
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
         return;
@@ -5705,7 +5717,7 @@ wss.on('connection', (ws, req) => {
       if (handleLiveViewCommand(ws, text)) return;
       if (handleCameraCommand(ws, text)) return;
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
-      // supaya Nadia menjawab arah dari posisi pengguna saat ini.
+      // supaya Nusa menjawab arah dari posisi pengguna saat ini.
       const voiceLoc = currentLocation(ws);
       const userText = voiceLoc ? `${text} [lokasi saya: ${voiceLoc.lat.toFixed(5)}, ${voiceLoc.lon.toFixed(5)}]` : text;
       await runTurn(ws, history, userText);
@@ -5754,5 +5766,5 @@ wss.on('connection', (ws, req) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Nadia voice backend jalan di port ${PORT} — gemini: ${Boolean(GEMINI_API_KEY)} (${GEMINI_MODEL} -> ${GEMINI_FALLBACK_MODEL}), groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN}), live: ${GEMINI_LIVE_MODEL}/${GEMINI_LIVE_VOICE} (sdk: ${Boolean(loadLiveSDK()) ? 'ya' : 'tidak'})`);
+  console.log(`Nusa voice backend jalan di port ${PORT} — gemini: ${Boolean(GEMINI_API_KEY)} (${GEMINI_MODEL} -> ${GEMINI_FALLBACK_MODEL}), groq: ${Boolean(GROQ_API_KEY)}, piper: ${fs.existsSync(PIPER_BIN) && fs.existsSync(PIPER_MODEL)} (${PIPER_BIN}), live: ${GEMINI_LIVE_MODEL}/${GEMINI_LIVE_VOICE} (sdk: ${Boolean(loadLiveSDK()) ? 'ya' : 'tidak'})`);
 });
