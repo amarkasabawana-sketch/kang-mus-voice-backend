@@ -4650,6 +4650,7 @@ function liveSavePartialTurn(ws) {
 // ditahan dikirim berurutan; giliran penanda dibuang di liveFinalizeTurn.
 function liveFlushHeld(ws, L) {
   if (L.diamFlushed) return;
+  if (L.gateHoldTimer) { clearTimeout(L.gateHoldTimer); L.gateHoldTimer = null; }
   L.diamFlushed = true;
   const [t, tail] = splitDiamTail(stripGenericRefusal(stripLeadingDiamMarker(L.heldTokens || '')));
   L.diamTail = tail;
@@ -4663,6 +4664,26 @@ function liveFlushHeld(ws, L) {
   }
   for (const data of aud) sendLiveAudioOut(ws, data);
 }
+// Batas tahan gerbang 2,5 dtk untuk teks DAN audio: aliran tidak
+// boleh berhenti menunggu akhir giliran. Lepas bila teks terbukti
+// bukan [DIAM]/refusal, atau audio tertahan sudah panjang
+// (>~1,5 dtk = ucapan sungguhan, bukan penanda diam pendek)
+// walau transkrip keluar telat/tidak tiba. Standby tanpa
+// panggilan "Nusa" tetap ditahan.
+function armLiveGateHoldTimer(ws, L) {
+  if (L.gateHoldTimer || L.diamFlushed) return;
+  L.gateHoldTimer = setTimeout(() => {
+    L.gateHoldTimer = null;
+    if (ws._live !== L || L.diamFlushed) return;
+    if (nusaStandby(ws, L) && !isWakeCall(L.userText)) return;
+    const held = L.heldTokens || '';
+    const heldAudioChars = (L.heldAudio || []).reduce((n, d) => n + String(d).length, 0);
+    if ((!couldBeDiamMarker(held) && !couldBeGenericRefusal(held)) || heldAudioChars > 96000) {
+      liveFlushHeld(ws, L);
+    }
+  }, 2500);
+  if (L.gateHoldTimer.unref) L.gateHoldTimer.unref();
+}
 function liveHoldModelText(ws, L, t) {
   L.modelText += t;
   if (L.diamFlushed) {
@@ -4675,17 +4696,7 @@ function liveHoldModelText(ws, L, t) {
   // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
   // sudah terbukti lirik/gema; selain itu mengalir segera.
   if (liveGateProvenDrop(ws, L)) {
-    // Batas tahan gerbang 2,5 dtk: aliran teks+suara tidak boleh
-    // berhenti bermenit-menit menunggu akhir giliran (keluhan
-    // 2026-12-17 malam teks ikut berhenti, balasan muncul tiap
-    // 8-25 dtk terfragmentasi). Lewat batas, lepas mengalir.
-    if (!L.gateHoldTimer) {
-      L.gateHoldTimer = setTimeout(() => {
-        L.gateHoldTimer = null;
-        if (ws._live === L && !L.diamFlushed && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
-      }, 2500);
-      if (L.gateHoldTimer.unref) L.gateHoldTimer.unref();
-    }
+    armLiveGateHoldTimer(ws, L);
     return;
   }
   if (nusaStandby(ws, L) && !isWakeCall(L.userText)) return;
@@ -4870,6 +4881,10 @@ function handleLiveMessage(ws, msg) {
             (nusaStandby(ws, L) && !isWakeCall(L.userText)) ||
             liveGateProvenDrop(ws, L))) {
           (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
+          // Timer pelepas juga di jalur audio (dulu hanya teks):
+          // transkrip telat tidak boleh menahan suara sampai
+          // akhir giliran lalu meledak terpotong-potong.
+          armLiveGateHoldTimer(ws, L);
         } else {
           if (!L.diamFlushed) liveFlushHeld(ws, L);
           if (!L.speaking) {
