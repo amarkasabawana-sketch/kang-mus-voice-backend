@@ -284,6 +284,7 @@ const TRANSCRIPT_VOCABULARY = [
   'lanjutkan musiknya', 'matikan musiknya', 'volume maksimal',
   'pelankan suaramu', 'keraskan suaramu', 'buka kamera',
   'tutup kamera', 'lihat ini', 'foto saya', 'rekam suara',
+  'deteksi gerakan aktif', 'berhenti deteksi gerakan', 'awasi gerakan',
   'rekam video', 'berhenti rekam', 'catat ini', 'ingatkan saya',
   'jadwal saya', 'catatan saya', 'hapus catatan', 'cek lokasi saya',
   'saya di mana', 'cari dokter', 'cuaca hari ini', 'berita terbaru',
@@ -1170,6 +1171,20 @@ const NUSA_TOOLS = [{
   function: {
     name: 'stop_live_view',
     description: 'Berhenti mode lihat lewat kamera. Panggil HANYA bila Chandra jelas memintamu berhenti melihat/mengawasi sekarang, dengan kata-kata apa pun, misalnya "berhenti lihat" atau "sudah, tidak usah lihat lagi". Jangan panggil bila dia hanya membicarakan penglihatan.',
+    parameters: { type: 'object', properties: {} },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'start_motion_detect',
+    description: 'Aktifkan deteksi gerakan/orang/kendaraan/hewan lewat kamera dan kabari Chandra bila ada yang bergerak/lewat. Panggil HANYA bila Chandra jelas memintamu mengaktifkan deteksi/awasi/pantau gerakan sekarang dengan kata-kata apa pun, misalnya "deteksi gerakan aktif", "awasi gerakan ya", atau "kabari kalau ada orang lewat". Kamera terbuka saja TANPA perintah ini tidak boleh mendeteksi/mengabari. Jangan panggil bila dia hanya membicarakan/bertanya tentang deteksi. Deteksi ini hanya kategori orang/kendaraan/hewan/gerakan — tidak pernah mengenali wajah/identitas.',
+    parameters: { type: 'object', properties: {} },
+  },
+}, {
+  type: 'function',
+  function: {
+    name: 'stop_motion_detect',
+    description: 'Matikan deteksi gerakan/orang/kendaraan/hewan. Panggil HANYA bila Chandra jelas memintamu berhenti/mematikan deteksi atau pengawasan gerakan sekarang dengan kata-kata apa pun, misalnya "berhenti deteksi" atau "matikan deteksinya". Jangan panggil bila dia hanya membicarakan deteksi.',
     parameters: { type: 'object', properties: {} },
   },
 }, {
@@ -2153,7 +2168,7 @@ async function mapsRoute(from, to) {
 // membungkam Nusa di tengah obrolan, jadi tetap regex saja.
 const DEVICE_TOOL_NAMES = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
-  'look_and_answer', 'take_photo', 'record_video', 'stop_record_video',
+  'start_motion_detect', 'stop_motion_detect', 'look_and_answer', 'take_photo', 'record_video', 'stop_record_video',
   'record_audio', 'stop_record_audio', 'play_music', 'control_music', 'set_volume',
 ]);
 function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name)); }
@@ -2166,7 +2181,7 @@ function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name));
 // seperti sebelumnya (mic/tab dipakai jalur biasa).
 const LIVE_KEEP_CAMERA_TOOLS = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
-  'look_and_answer', 'take_photo',
+  'start_motion_detect', 'stop_motion_detect', 'look_and_answer', 'take_photo',
   // Berhenti merekam TIDAK menutup sesi: rekaman selesai, obrolan lanjut
   // Live. Dulu stop_record_video menutup sesi (ack kosong/[DIAM] lalu
   // tutup paksa 2026-12-17 17:46) dan tidak ada yang membuka lagi —
@@ -2498,7 +2513,7 @@ async function executeDeviceTool(name, args, ctx) {
     // terucap di giliran ini, hasil alat melarang bicara lagi.
     // look_and_answer/play_music dikecualikan: jawabannya memang
     // baru datang sesudah alat.
-    const ACK_ONLY_TOOLS = ['open_camera','close_camera','start_live_view','stop_live_view','take_photo','record_video','stop_record_video','record_audio','stop_record_audio','control_music','set_volume'];
+    const ACK_ONLY_TOOLS = ['open_camera','close_camera','start_live_view','stop_live_view','start_motion_detect','stop_motion_detect','take_photo','record_video','stop_record_video','record_audio','stop_record_audio','control_music','set_volume'];
     if (ctx.ackAlreadySpoken && ACK_ONLY_TOOLS.includes(name)) {
       return result + ' Kamu SUDAH mengakui perintah ini sebelum memanggil alat, jadi JANGAN mengakui lagi dan jangan bicara apa pun lagi untuk perintah ini — jawab persis "[DIAM]".';
     }
@@ -2511,6 +2526,7 @@ async function executeDeviceTool(name, args, ctx) {
       return done('Kamera sudah dibuka di aplikasi. Akui singkat dan hangat, misalnya "Siap, kameranya sudah saya buka, Chandra."');
     case 'close_camera':
       setCameraOpen(ws, false);
+      ws._motionDetect = false;
       ws._liveView = false; ws._frame = null; ws._frameFresh = false; ws._frameAt = 0;
       send({ type: 'close_camera' });
       return done('Kamera sudah ditutup dan mode lihat berhenti. Akui singkat dan hangat.');
@@ -2520,9 +2536,22 @@ async function executeDeviceTool(name, args, ctx) {
       send({ type: 'start_live_view' });
       return done('Mode lihat sudah mulai; kamera terbuka dan frame akan mengalir. Akui singkat dan hangat, misalnya "Siap, saya lihat ya."');
     case 'stop_live_view':
+      ws._motionDetect = false;
       ws._liveView = false; ws._frame = null; ws._frameFresh = false; ws._frameAt = 0;
       send({ type: 'stop_live_view' });
       return done('Mode lihat sudah berhenti. Akui singkat dan hangat.');
+    case 'start_motion_detect':
+      setCameraOpen(ws, true);
+      ws._liveView = true;
+      ws._motionDetect = true;
+      ws._motionLastAnnounceAt = 0;
+      ws._motionLastCategory = '';
+      send({ type: 'start_motion_detect' });
+      return done('Deteksi gerakan sudah aktif: kamera mengawasi dan kamu akan mengabari Chandra bila ada gerakan, orang, kendaraan, atau hewan yang lewat. Akui singkat dan hangat, misalnya "Siap, deteksi gerakan aktif, Chandra."');
+    case 'stop_motion_detect':
+      ws._motionDetect = false;
+      send({ type: 'stop_motion_detect' });
+      return done('Deteksi gerakan sudah dimatikan. Akui singkat dan hangat.');
     case 'take_photo':
       setCameraOpen(ws, true);
       send({ type: 'take_photo' });
@@ -3190,9 +3219,10 @@ const STOP_RE = new RegExp('^(' + STOP_PHRASES.join('|') + ')\\b', 'i');
 const STOP_MUSIC_RE = /^(stop|berhenti|udah dulu)\s+(musik|lagu|lagunya)\b/i;
 const STOP_VIDEO_RE = /^(stop|berhenti)\s+rekam\b/i;
 const STOP_LOOK_RE = /^(stop|berhenti)\s+lihat\b/i;
+const STOP_MOTION_RE = /^(stop|berhenti|setop)\s+(?:deteksi|mengawasi|memantau)\b/i;
 function isStopCommand(text) {
   const t = String(text || '').trim().replace(/^(?:nusa)[,\s]+/i, '');
-  if (STOP_MUSIC_RE.test(t) || STOP_VIDEO_RE.test(t) || STOP_LOOK_RE.test(t)) return false;
+  if (STOP_MUSIC_RE.test(t) || STOP_VIDEO_RE.test(t) || STOP_LOOK_RE.test(t) || STOP_MOTION_RE.test(t)) return false;
   return STOP_RE.test(t);
 }
 // "Berhenti/stop" polos itu ambigu: selagi video/musik jalan (atau
@@ -3566,6 +3596,7 @@ function handleCameraCommand(ws, text, opts) {
   }
   if (CAMERA_CLOSE_RE.test(t)) {
     setCameraOpen(ws, false);
+    ws._motionDetect = false;
     ws._liveView = false;
     ws._frame = null;
     ws._frameFresh = false;
@@ -3678,6 +3709,7 @@ function handleLiveViewCommand(ws, text, opts) {
     return 'start_live_view';
   }
   if (LIVE_STOP_RE.test(t)) {
+    ws._motionDetect = false;
     ws._liveView = false;
     ws._frame = null;
     ws._frameFresh = false;
@@ -3687,6 +3719,143 @@ function handleLiveViewCommand(ws, text, opts) {
     return 'stop_live_view';
   }
   return false;
+}
+
+
+// Deteksi gerakan/orang/kendaraan/hewan (Chandra 2026-12-18): HANYA
+// aktif sesudah perintah Chandra ("deteksi gerakan aktif" dan kata-kata
+// bebas setara) selagi kamera terbuka. Kamera terbuka saja TIDAK
+// mendeteksi dan TIDAK mengabari apa pun. Perintah berhenti mematikan
+// deteksi. Tanpa pengenalan/identifikasi wajah, tanpa menyimpan ciri
+// wajah, tanpa mencocokkan internet: aplikasi mendeteksi perubahan
+// gambar lokal, server hanya mengklasifikasi kategori
+// orang/kendaraan/hewan/gerakan dari satu frame peristiwa.
+const MOTION_START_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+|coba\\s+)?(?:' +
+  'deteksi\\s+(?:gerakan|orang|kendaraan|hewan)(?:nya)?\\s+(?:aktif|nyala|hidup|mulai|jalan)' +
+  '|(?:aktifkan|nyalakan|hidupkan|mulai|jalankan)\\s+(?:mode\\s+)?deteksi(?:\\s+(?:gerakan|orang|kendaraan|hewan))?(?:nya)?' +
+  '|(?:awasi|pantau|jaga|perhatikan)\\s+(?:gerakan|orang|kendaraan|hewan|sekitar|kamera)(?:nya)?' +
+  '|kabari\\s+(?:saya\\s+|aku\\s+)?(?:kalau|kalo|bila|jika)\\s+ada\\s+(?:gerakan|orang|kendaraan|hewan)(?:\\s+(?:bergerak|lewat|melintas))?' +
+  '|mode\\s+deteksi(?:\\s+gerakan)?\\s+(?:aktif|nyala|hidup)' +
+  ')(?:\\s+(?:ya|dong|deh|sekarang))?' + SHORT_COMMAND_END, 'i');
+const MOTION_STOP_RE = new RegExp('^\\s*' + SHORT_NAME_PREFIX + '(?:tolong\\s+|coba\\s+)?(?:' +
+  '(?:berhenti|berenti|stop|setop|matikan|hentikan|nonaktifkan)\\s+(?:mode\\s+)?deteksi(?:\\s+(?:gerakan|orang|kendaraan|hewan))?(?:nya)?' +
+  '|deteksi(?:\\s+(?:gerakan|orang|kendaraan|hewan))?(?:nya)?\\s+(?:berhenti|mati|nonaktif|dimatikan)' +
+  '|(?:berhenti|stop|setop)\\s+(?:mengawasi|memantau|awasi|pantau)(?:\\s+(?:gerakan|orang|kendaraan|hewan|sekitar))?(?:nya)?' +
+  ')(?:\\s+(?:ya|dong|deh|sekarang))?' + SHORT_COMMAND_END, 'i');
+function isMotionQuestionOrComplaint(text) {
+  const t = String(text || '').trim();
+  return /^(?:apa|apaan|kenapa|mengapa|kok|bagaimana|gimana|siapa|kapan)\b/i.test(t) ||
+    /\b(?:kenapa|mengapa|kok|tiba[- ]?tiba|sendiri)\b/i.test(t);
+}
+function handleMotionDetectCommand(ws, text, opts) {
+  const t = String(text || '').trim();
+  if (!t || isMotionQuestionOrComplaint(t)) return false;
+  const inLive = Boolean(opts && opts.live);
+  const say = (msg) => {
+    if (inLive) { ws.send(JSON.stringify({ type: msg.type })); return; }
+    ws.send(JSON.stringify(msg));
+    ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+  };
+  if (MOTION_STOP_RE.test(t)) {
+    ws._motionDetect = false;
+    say({ type: 'stop_motion_detect', text: 'Baik, deteksi gerakan saya matikan, Chandra.' });
+    console.log('[deteksi] Deteksi gerakan dimatikan');
+    return 'stop_motion_detect';
+  }
+  if (MOTION_START_RE.test(t)) {
+    setCameraOpen(ws, true);
+    ws._liveView = true;
+    ws._motionDetect = true;
+    ws._motionLastAnnounceAt = 0;
+    ws._motionLastCategory = '';
+    say({ type: 'start_motion_detect', text: 'Siap, deteksi gerakan aktif, Chandra. Saya kabari kalau ada gerakan, orang, kendaraan, atau hewan lewat.' });
+    console.log('[deteksi] Deteksi gerakan diaktifkan atas perintah Chandra');
+    return 'start_motion_detect';
+  }
+  return false;
+}
+// Berhenti polos selagi deteksi aktif = matikan deteksi saja (bukan
+// tidur). Dipakai jalur Live/teks/suara sebelum aturan berhenti media.
+function stopMotionDetectOnly(ws) {
+  if (!ws || !ws._motionDetect) return false;
+  ws._motionDetect = false;
+  try { ws.send(JSON.stringify({ type: 'stop_motion_detect' })); } catch (_) {}
+  console.log('[deteksi] Berhenti polos — deteksi gerakan dimatikan, Nusa tetap mendengarkan');
+  return true;
+}
+// Klasifikasi satu frame peristiwa: kategori saja. Model dilarang
+// mengenali wajah/identitas; jawaban dibatasi format satu baris dan
+// disaring server, jadi nama/ciri wajah tidak pernah diteruskan.
+async function classifyMotionFrame(img) {
+  if (!GEMINI_API_KEY || !img) return 'gerakan';
+  const prompt = 'Gambar kamera ini diambil saat terdeteksi ada gerakan. Jawab HANYA satu baris dengan format persis salah satu: ORANG, KENDARAAN:motor, KENDARAAN:mobil, HEWAN:kucing, HEWAN:anjing, HEWAN:burung, HEWAN:hewan, GERAKAN, TIDAK_JELAS. Pilih kategori benda/orang/hewan yang paling jelas terlihat bergerak atau baru muncul. DILARANG mengenali wajah, menebak nama/identitas orang, atau menyebut ciri wajah. Bila hanya cahaya/bayangan berubah tanpa benda jelas, jawab TIDAK_JELAS.';
+  const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter((m, i, a) => m && a.indexOf(m) === i);
+  for (const model of models) {
+    try {
+      const res = await geminiStream(model, {
+        contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: img } }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 24 },
+      }, null);
+      const raw = String(res.text || '').trim().toUpperCase();
+      const m = raw.match(/\b(ORANG|KENDARAAN|HEWAN|GERAKAN|TIDAK_JELAS)(?::([A-Z]+))?/);
+      if (!m) continue;
+      if (m[1] === 'TIDAK_JELAS') return '';
+      if (m[1] === 'ORANG') return 'orang';
+      if (m[1] === 'GERAKAN') return 'gerakan';
+      const sub = String(m[2] || '').toLowerCase();
+      const allowed = m[1] === 'KENDARAAN'
+        ? ['motor', 'mobil', 'sepeda', 'truk', 'bus', 'kendaraan']
+        : ['kucing', 'anjing', 'burung', 'ayam', 'kambing', 'sapi', 'hewan'];
+      return allowed.includes(sub) ? sub : (m[1] === 'KENDARAAN' ? 'kendaraan' : 'hewan');
+    } catch (e) {
+      console.error('[deteksi] Klasifikasi frame gagal (' + model + '):', e.message);
+    }
+  }
+  return 'gerakan'; // gerakan lokal terbukti; kabari generik, jangan diam
+}
+async function handleMotionEvent(ws, img) {
+  // Gerbang utama: tanpa perintah aktif, peristiwa apa pun diabaikan
+  // total — kamera terbuka saja tidak pernah mengabari.
+  if (!ws || !ws._motionDetect || ws._cameraOpen === false) return false;
+  const now = Date.now();
+  if (ws._motionClassifying) return false;
+  if (ws._motionLastEventAt && now - ws._motionLastEventAt < 8000) return false;
+  ws._motionLastEventAt = now;
+  ws._motionClassifying = true;
+  let category = 'gerakan';
+  try { category = await classifyMotionFrame(img); }
+  finally { ws._motionClassifying = false; }
+  if (!category) { console.log('[deteksi] Gerakan tidak jelas (cahaya/bayangan) — tidak dikabari'); return false; }
+  if (!ws._motionDetect || ws._cameraOpen === false) return false; // dimatikan selagi klasifikasi
+  const at = Date.now();
+  const same = ws._motionLastCategory === category;
+  if (ws._motionLastAnnounceAt && at - ws._motionLastAnnounceAt < (same ? 45000 : 15000)) {
+    console.log('[deteksi] ' + category + ' — jeda anti-spam, belum dikabari lagi');
+    return false;
+  }
+  if (nusaStandby(ws, ws._live)) {
+    console.log('[deteksi] ' + category + ' terdeteksi selagi siaga ngobrol dulu — tidak menyela');
+    return false;
+  }
+  ws._motionLastAnnounceAt = at;
+  ws._motionLastCategory = category;
+  const text = category === 'gerakan' ? 'Chandra, ada gerakan di kamera.' : 'Chandra, ada ' + category + ' lewat.';
+  console.log('[deteksi] Kabari Chandra:', text);
+  const L = ws._live;
+  let spokeViaLive = false;
+  if (L && L.active && L.session && L.setupDone && !L.closedByUser) {
+    L.systemTurnUntil = Date.now() + 20000;
+    try {
+      const r = L.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: '[Info sistem: deteksi gerakan yang diperintah Chandra menangkap peristiwa sekarang. Sampaikan ke Chandra dengan suara singkat dalam bahasa yang sedang berlaku, persis maksud ini: "' + text + '" Jangan menambah nama/identitas orang.]' }] }] });
+      if (r && r.catch) r.catch(() => {});
+      spokeViaLive = true;
+    } catch (_) {}
+  }
+  if (ws.readyState === 1) {
+    ws.send(JSON.stringify({ type: 'motion_alert', text, category, speak: !spokeViaLive }));
+  }
+  if (!spokeViaLive) { try { await speakReply(ws, text); } catch (_) {} }
+  return true;
 }
 
 // Pertanyaan lihat ("saya pegang apa?", "ini apa?", "apa itu?") selagi
@@ -4553,7 +4722,15 @@ function liveFinalizeTurn(ws) {
   // Teks Nusa tetap diingat walau gilirannya dibuang gate: gema
   // pengakuan itulah yang harus dikenali di giliran berikutnya.
   if (!diamTurn && !refusalTurn && modelText) rememberModelText(L, modelText);
-  if (gateDrop) {
+  // Perintah deteksi yang jelas dari Chandra tidak boleh ikut terbuang
+  // gerbang gema hanya karena pengakuan Nusa mengulang kata perintahnya
+  // ("deteksi gerakan aktif" -> "Siap, deteksi gerakan aktif").
+  // Giliran tersangka gema terbukti tetap dibuang total.
+  const motionCommandTurn = Boolean(userText && !wasSuspect &&
+    !isMotionQuestionOrComplaint(userText) &&
+    (MOTION_START_RE.test(userText) || MOTION_STOP_RE.test(userText) ||
+     (isPlainStopCommand(userText) && ws._motionDetect)));
+  if (gateDrop && !motionCommandTurn) {
     L.deviceContext = null;
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
@@ -4658,6 +4835,24 @@ function liveFinalizeTurn(ws) {
     // sudah dieksekusi giliran ini, BUKAN perintah tidur: hanya musik yang
     // berhenti, sesi Live tetap hidup mendengarkan (log 2026-12-17 05:57).
     const deviceUsedThisTurn = Boolean(L.deviceContext && L.deviceContext.deviceUsed);
+    // Berhenti polos selagi deteksi gerakan aktif = matikan deteksi
+    // saja, sesi Live tetap hidup mendengarkan (bukan tidur).
+    if (isPlainStopCommand(userText) && ws._motionDetect) {
+      stopMotionDetectOnly(ws);
+      if (mediaStopContext(ws)) {
+        ws.send(JSON.stringify({ type: 'music_control', action: 'stop' }));
+        ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false;
+        ws._musicAudible = false; ws._musicPendingAt = 0; markMediaStopped(ws);
+      }
+      sharedHistory.push({ role: 'user', content: userText });
+      if (modelText && !diamTurn) sharedHistory.push({ role: 'assistant', content: modelText });
+      if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+      saveHistory(sharedHistory);
+      ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+      L.deviceContext = null;
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      return;
+    }
     // Berhenti polos selagi media jalan / baru berhenti = stop media
     // saja, sesi Live tetap hidup mendengarkan (bukan tidur).
     if (isPlainStopCommand(userText) && mediaStopContext(ws)) {
@@ -4711,6 +4906,18 @@ function liveFinalizeTurn(ws) {
     // coba juga frasa perintah yang diekstrak dari tengah giliran —
     // termasuk saat model menjawab [DIAM] untuk giliran itu.
     embeddedCmd = deviceAlreadyUsed ? null : extractEmbeddedLiveCommand(userText);
+    if (!deviceAlreadyUsed && handleMotionDetectCommand(ws, userText, { live: true })) {
+      console.log('[live] Perintah deteksi gerakan di Live, sesi tetap hidup:', userText.slice(0, 40));
+      sharedHistory.push({ role: 'user', content: userText });
+      if (modelText && !diamTurn) sharedHistory.push({ role: 'assistant', content: modelText });
+      if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+      saveHistory(sharedHistory);
+      ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+      if (modelText && !diamTurn) ws.send(JSON.stringify({ type: 'reply', text: modelText }));
+      L.deviceContext = null;
+      ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      return;
+    }
     // Balon/histori cukup perintahnya saja, bukan lirik yang ikut tertranskrip.
     const shownCmdText = embeddedCmd || userText;
     // Volume: slider bergerak, sesi Live tetap hidup, pengakuan Puck
@@ -5214,7 +5421,7 @@ function handleLiveMessage(ws, msg) {
 // bersama dalam bentuk ini karena di Live ada alur tutup-sesi setelah
 // pengakuan untuk musik/rekam; aturan umum alatnya sendiri sudah ada di
 // SYSTEM_PROMPT.
-const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nusa") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat. Gambar kamera adalah matamu sendiri: menjelaskan apa yang terlihat bila Chandra bertanya itu tugasmu, BUKAN hal terlarang. JANGAN PERNAH menjawab penolakan generik bahasa Inggris (mengaku hanya model bahasa dan tidak bisa membantu) untuk pertanyaan/perintah biasa, kamera, atau obrolan — selalu jawab sebagai Nusa dalam bahasa yang sedang berlaku menurut perintah terakhir Chandra (bawaan Bahasa Indonesia; Jawa/daerah/asing bila dia menyuruh atau jelas memakainya, dan balik Indonesia bila dia menyuruh), atau [DIAM] bila ucapan itu bukan untukmu. Bila Chandra sedang ngobrol dengan orang lain di dekatnya, jangan ikut menjawab: diam [DIAM] sampai dia memanggil "Nusa" atau jelas bicara kepadamu; sendirian, dia bicara langsung dan kamu jawab. Mode bicaramu mengikuti perintah TERAKHIR Chandra, dalam kata-kata apa pun yang dia pakai — bukan aturan kaku dari contoh: kalau dia menyuruhmu diam/siaga/menunggu/jangan ikut ngobrol, diam sampai dia memanggilmu lagi; kalau dia memanggil/menyuruh lanjut, bangun dan ngobrol terus. Perintah \"ngobrol dulu\" dari Chandra artinya dia mau ngobrol dengan orang lain dulu: akui singkat \"Siap, saya diam dulu, Chandra.\" lalu diam siaga dan abaikan semua ucapan sesudahnya sampai Chandra memanggil \"Nusa\" — panggilan itu membangunkanmu, sapa singkat lalu lanjut ngobrol terus seperti biasa.';
+const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, mengaktifkan/mematikan deteksi gerakan, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", "deteksi gerakan aktif", "berhenti deteksi", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nusa") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat. Gambar kamera adalah matamu sendiri: menjelaskan apa yang terlihat bila Chandra bertanya itu tugasmu, BUKAN hal terlarang. JANGAN PERNAH menjawab penolakan generik bahasa Inggris (mengaku hanya model bahasa dan tidak bisa membantu) untuk pertanyaan/perintah biasa, kamera, atau obrolan — selalu jawab sebagai Nusa dalam bahasa yang sedang berlaku menurut perintah terakhir Chandra (bawaan Bahasa Indonesia; Jawa/daerah/asing bila dia menyuruh atau jelas memakainya, dan balik Indonesia bila dia menyuruh), atau [DIAM] bila ucapan itu bukan untukmu. Bila Chandra sedang ngobrol dengan orang lain di dekatnya, jangan ikut menjawab: diam [DIAM] sampai dia memanggil "Nusa" atau jelas bicara kepadamu; sendirian, dia bicara langsung dan kamu jawab. Mode bicaramu mengikuti perintah TERAKHIR Chandra, dalam kata-kata apa pun yang dia pakai — bukan aturan kaku dari contoh: kalau dia menyuruhmu diam/siaga/menunggu/jangan ikut ngobrol, diam sampai dia memanggilmu lagi; kalau dia memanggil/menyuruh lanjut, bangun dan ngobrol terus. Perintah \"ngobrol dulu\" dari Chandra artinya dia mau ngobrol dengan orang lain dulu: akui singkat \"Siap, saya diam dulu, Chandra.\" lalu diam siaga dan abaikan semua ucapan sesudahnya sampai Chandra memanggil \"Nusa\" — panggilan itu membangunkanmu, sapa singkat lalu lanjut ngobrol terus seperti biasa.';
 
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
@@ -6015,6 +6222,13 @@ wss.on('connection', (ws, req) => {
           }
           return;
         }
+        // Peristiwa gerakan dari aplikasi: hanya diproses bila deteksi
+        // sudah diaktifkan perintah Chandra (gerbang di handleMotionEvent).
+        if (msg.type === 'motion_event' && typeof msg.data === 'string') {
+          const img = cleanImageData(msg.data);
+          if (img) handleMotionEvent(ws, img).catch(() => {});
+          return;
+        }
         // Aplikasi memberi tahu stream kamera benar-benar terbuka (panel
         // dibuka manual atau lewat perintah): gerbang penerusan frame ke
         // Live dibuka.
@@ -6027,6 +6241,7 @@ wss.on('connection', (ws, req) => {
         // dan hentikan penerusan frame ke sesi Live.
         if (msg.type === 'live_off') {
           setCameraOpen(ws, false);
+          ws._motionDetect = false;
           ws._liveView = false;
           ws._frame = null;
           ws._frameFresh = false;
@@ -6070,6 +6285,11 @@ wss.on('connection', (ws, req) => {
         }
         if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
           const text = msg.text.trim();
+          if (isPlainStopCommand(text) && ws._motionDetect) {
+            stopMotionDetectOnly(ws);
+            ws.send(JSON.stringify({ type: 'state', state: ws._liveWanted ? 'LISTENING' : 'IDLE' }));
+            return;
+          }
           if (isPlainStopCommand(text) && mediaStopContext(ws)) {
             handleMusicControlCommand(ws, text);
             ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
@@ -6099,6 +6319,7 @@ wss.on('connection', (ws, req) => {
             if (handleMusicControlCommand(ws, text)) return;
             if (handleMusicCommand(ws, text)) return;
             if (handleAudioCommand(ws, text, { live: true })) return;
+            if (handleMotionDetectCommand(ws, text, { live: true })) return;
             if (handleLiveViewCommand(ws, text, { live: true })) return;
             if (handleCameraCommand(ws, text, { live: true })) return;
             queueLiveText(ws, text);
@@ -6108,6 +6329,7 @@ wss.on('connection', (ws, req) => {
           if (handleMusicControlCommand(ws, text)) return;
           if (handleMusicCommand(ws, text)) return;
           if (handleAudioCommand(ws, text)) return;
+          if (handleMotionDetectCommand(ws, text)) return;
           if (handleLiveViewCommand(ws, text)) return;
           if (handleCameraCommand(ws, text)) return;
           if (!GEMINI_API_KEY && !GROQ_API_KEY) {
@@ -6161,6 +6383,11 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
         return;
       }
+      if (isPlainStopCommand(text) && ws._motionDetect) {
+        stopMotionDetectOnly(ws);
+        ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+        return;
+      }
       if (isPlainStopCommand(text) && mediaStopContext(ws)) {
         handleMusicControlCommand(ws, text);
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
@@ -6177,6 +6404,7 @@ wss.on('connection', (ws, req) => {
       if (handleMusicControlCommand(ws, text)) return;
       if (handleMusicCommand(ws, text)) return;
       if (handleAudioCommand(ws, text)) return;
+      if (handleMotionDetectCommand(ws, text)) return;
       if (handleLiveViewCommand(ws, text)) return;
       if (handleCameraCommand(ws, text)) return;
       // Turn suara: tempel lokasi GPS terakhir (kalau tombol Lokasi aktif)
