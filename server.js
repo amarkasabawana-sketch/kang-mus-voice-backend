@@ -2594,6 +2594,22 @@ async function executeDeviceTool(name, args, ctx) {
     case 'control_music': {
       const action = String(a.action || '').toLowerCase();
       if (!['pause', 'resume', 'stop', 'next'].includes(action)) return 'Kontrol musik tidak dijalankan karena aksinya tidak dikenal. Katakan terus terang.';
+      // Anti churn (2026-12-17 malam: ~16 control_music <1 menit dari
+      // gema/lirik memicu giliran berulang; tiap pengakuan memotong
+      // suara Nusa jadi terputus-putus padahal sambungan stabil).
+      // Aksi sama dalam 15 dtk, atau aksi berlawanan pause/resume
+      // dalam 5 dtk, tidak dikirim lagi ke pemutar dan tidak diakui
+      // lagi — perintah asli Chandra yang berjarak wajar tetap jalan.
+      const lastCtl = ws._lastMusicControl;
+      const nowCtl = Date.now();
+      if (lastCtl && ((lastCtl.action === action && nowCtl - lastCtl.at < 15000) ||
+          ((action === 'pause' || action === 'resume') && lastCtl.action !== action &&
+           (lastCtl.action === 'pause' || lastCtl.action === 'resume') && nowCtl - lastCtl.at < 5000))) {
+        console.log('[gate] control_music dobel/churn ditolak:', action);
+        ctx.deviceUsed = true;
+        return 'Kontrol musik itu sudah dijalankan barusan dan tidak diulang. JANGAN bicara apa pun lagi untuk ini — jawab persis "[DIAM]".';
+      }
+      ws._lastMusicControl = { action, at: nowCtl };
       send({ type: 'music_control', action });
       // Musik berhenti (alat model): state gerbang lirik direset SEKETIKA
       // di server, tidak menunggu laporan aplikasi — ucapan Chandra
