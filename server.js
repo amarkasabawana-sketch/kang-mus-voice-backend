@@ -5478,6 +5478,14 @@ wss.on('connection', (ws, req) => {
             (msg.event ? ` event=${word(msg.event)}` : ''));
           return;
         }
+        if (msg.type === 'audio_route') {
+          // Laporan rute suara Nusa dari aplikasi (tanpa isi suara):
+          // bukti jalur media (seperti YouTube) jalan / paused /
+          // fallback destination di perangkat Chandra.
+          const word = (v) => String(v || '').replace(/[^a-zA-Z0-9:_| .-]/g, '').slice(0, 140);
+          console.log(`[audio-route] event=${word(msg.event)} paused=${msg.paused === true} fallback=${msg.fallback === true} failStreak=${isFinite(Number(msg.failStreak)) ? Number(msg.failStreak) : 0} ctx=${word(msg.ctx)} sink=${word(msg.sink)}`);
+          return;
+        }
         if (msg.type === 'music_state') {
           ws._musicPlaying = Boolean(msg.playing);
           ws._musicQueue = Boolean(msg.queue);
