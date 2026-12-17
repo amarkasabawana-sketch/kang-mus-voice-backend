@@ -2167,6 +2167,11 @@ function isDeviceTool(name) { return DEVICE_TOOL_NAMES.has(_normToolName(name));
 const LIVE_KEEP_CAMERA_TOOLS = new Set([
   'open_camera', 'close_camera', 'start_live_view', 'stop_live_view',
   'look_and_answer', 'take_photo',
+  // Berhenti merekam TIDAK menutup sesi: rekaman selesai, obrolan lanjut
+  // Live. Dulu stop_record_video menutup sesi (ack kosong/[DIAM] lalu
+  // tutup paksa 2026-12-17 17:46) dan tidak ada yang membuka lagi —
+  // suara Chandra sesudahnya tidak direspon sama sekali.
+  'stop_record_video', 'stop_record_audio',
   // Musik diputar di dalam aplikasi (pemutar YouTube): sesi Live tetap
   // hidup, aplikasi meredam/menjeda musik saat Nusa bicara.
   'play_music', 'control_music',
