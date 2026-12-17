@@ -1221,7 +1221,7 @@ const NUSA_TOOLS = [{
   type: 'function',
   function: {
     name: 'play_music',
-    description: 'Putar musik LANGSUNG di dalam aplikasi Nusa dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama, ganti lagu dangdut koplo selagi lagu lain berputar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu atau memintamu berhenti/jeda (itu control_music).',
+    description: 'Putar musik LANGSUNG di dalam aplikasi Nusa dari YouTube: server mencari lagu/artis/genre yang diminta di YouTube lalu memutarnya di aplikasi, Chandra tidak perlu mengetuk hasil pencarian. Panggil HANYA bila Chandra jelas memintamu memutar/menyalakan musik atau lagu sekarang, dengan kata-kata apa pun, misalnya "putarkan lagu dangdut koplo", "cari lagu Rhoma Irama, ganti lagu dangdut koplo selagi lagu lain berputar", atau "nyalakan musik jazz". Isi openExternal=true HANYA bila dia eksplisit bilang buka di YouTube/Spotify. Jangan panggil bila dia hanya membicarakan musik/lagu, mengeluh/bertanya tentang musik (mis. "ganti musiknya sendiri?", "kenapa musiknya jalan sendiri?"), mengucap fragment generik tanpa judul ("Putar lagu."), atau hanya bilang "boleh" — itu obrolan biasa, jawab saja, jangan putar/ganti apa pun. Jangan panggil bila dia memintamu berhenti/jeda (itu control_music).',
     parameters: {
       type: 'object',
       properties: {
@@ -1236,7 +1236,7 @@ const NUSA_TOOLS = [{
   type: 'function',
   function: {
     name: 'control_music',
-    description: 'Kontrol musik yang sedang diputar di aplikasi Nusa: jeda (pause), lanjut (resume), berhenti (stop), atau lagu berikutnya (next). Panggil bila Chandra memintanya dengan kata-kata apa pun, misalnya "jeda musiknya", "lanjutkan lagunya", "berhenti musik", "ganti lagu berikutnya". Ini BUKAN perintah berhenti ngobrol/tidur.',
+    description: 'Kontrol musik yang sedang diputar di aplikasi Nusa: jeda (pause), lanjut (resume), berhenti (stop), atau lagu berikutnya (next). Panggil bila Chandra memintanya dengan kata-kata apa pun, misalnya "jeda musiknya", "lanjutkan lagunya", "berhenti musik", "ganti lagu berikutnya". Jangan panggil next/resume untuk keluhan/pertanyaan/fragment ("ganti musiknya sendiri?", "boleh") — itu bukan perintah ganti/lanjut. Ini BUKAN perintah berhenti ngobrol/tidur.',
     parameters: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'stop', 'next'] } }, required: ['action'] },
   },
 }, {
@@ -2554,6 +2554,20 @@ async function executeDeviceTool(name, args, ctx) {
         console.log('[gate] play_music ditolak — query kata tanya, bukan judul:', query.slice(0, 60));
         return done('Musik BELUM diputar karena kata kuncinya hanya kata tanya, bukan judul/genre/artis. Tanggapi pertanyaan Chandra sebagai obrolan biasa dalam Bahasa Indonesia, jangan memutar lagu dan jangan mengaku sudah memutar.');
       }
+      // Keluhan/pertanyaan/fragment generik bukan perintah putar
+      // (log 2026-12-17 20:25-20:26): "ganti musiknya sendiri?",
+      // "Putar lagu.", "boleh" tidak boleh memicu musik walau
+      // model memanggil alat. Hanya perintah jelas Chandra.
+      const toolUserText = String((ctx && ctx.userText) || '').trim();
+      const explicitGenericOk = /^\s*(?:(?:nusa)[,\s]*)?buka\s+(?:musik|lagu)\b/i.test(toolUserText) ||
+        /\bdi\s+(?:youtube|yt|spotify|sp)\b/i.test(toolUserText) || a.openExternal === true ||
+        /^(?:spotify|sp)$/i.test(String(a.platform || ''));
+      if (isMusicComplaintOrQuestion(toolUserText) || isGenericMusicFragment(toolUserText) ||
+          (MUSIC_GENERIC_QUERY_RE.test(query) && !explicitGenericOk) || isMusicComplaintOrQuestion(query)) {
+        console.log('[gate] play_music ditolak — bukan perintah jelas (keluhan/pertanyaan/fragment):', (toolUserText || query).slice(0, 60));
+        return done('Musik BELUM diputar karena ucapan Chandra itu keluhan/pertanyaan/fragment, bukan perintah jelas memutar/mengganti lagu. Tanggapi sebagai obrolan biasa dalam Bahasa Indonesia (jawab keluhannya bila ada), jangan memutar lagu dan jangan mengaku sudah memutar.');
+      }
+      if (MUSIC_GENERIC_QUERY_RE.test(query)) query = 'musik';
       const rawPlatform = String(a.platform || 'youtube').trim().toLowerCase();
       const platform = (rawPlatform === 'spotify' || rawPlatform === 'sp') ? 'spotify'
         : (rawPlatform === 'youtube' || rawPlatform === 'yt' || rawPlatform === '') ? 'youtube' : null;
@@ -2594,6 +2608,14 @@ async function executeDeviceTool(name, args, ctx) {
     case 'control_music': {
       const action = String(a.action || '').toLowerCase();
       if (!['pause', 'resume', 'stop', 'next'].includes(action)) return 'Kontrol musik tidak dijalankan karena aksinya tidak dikenal. Katakan terus terang.';
+      // Keluhan/pertanyaan/fragment tidak boleh mengganti/melanjutkan
+      // musik sendiri; berhenti/jeda yang jelas tetap jalan.
+      const ctlUserText = String((ctx && ctx.userText) || '').trim();
+      if ((action === 'next' || action === 'resume') &&
+          (isMusicComplaintOrQuestion(ctlUserText) || isGenericMusicFragment(ctlUserText))) {
+        console.log('[gate] control_music ditolak — bukan perintah jelas (keluhan/pertanyaan/fragment):', ctlUserText.slice(0, 60));
+        return done('Musik TIDAK diganti/dilanjutkan karena ucapan Chandra itu keluhan/pertanyaan/fragment, bukan perintah jelas. Tanggapi sebagai obrolan biasa dalam Bahasa Indonesia, jangan mengaku sudah mengganti musik.');
+      }
       // Anti churn (2026-12-17 malam: ~16 control_music <1 menit dari
       // gema/lirik memicu giliran berulang; tiap pengakuan memotong
       // suara Nusa jadi terputus-putus padahal sambungan stabil).
@@ -3206,7 +3228,7 @@ function setNusaStandby(ws, L, on) {
 // "buka musik" / "buka lagu [genre] [di youtube|spotify]" juga perintah
 // musik — "buka" saja tanpa kata musik/lagu BUKAN perintah musik
 // ("buka kamera" tetap kamera).
-const MUSIC_RE = /^\s*(?:nusa[,\s]*)?(?:putar|putarkan|mainkan|play)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+const MUSIC_RE = /^\s*(?:nusa[,\s]*)?(?:tolong\s+|coba\s+|boleh\s+|bisa\s+)?(?:putar|putarkan|mainkan|play|nyalakan|hidupkan)\s+(.+?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 const MUSIC_OPEN_RE = /^\s*(?:nusa[,\s]*)?buka\s+(?:musik|lagu)\b(.*)$/i;
 const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 // "cari lagu [judul]" / "ganti lagu [judul]" selagi lagu berputar
@@ -3219,8 +3241,40 @@ const MUSIC_TAIL_RE = /^\s*(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
 const VIDEO_WATCH_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+)?(?:tonton|nonton|tontonan|carikan\s+video|cari\s+video|putar\s+video|buka\s+video)\s+(.+?)(?:\s+di\s+(youtube|yt))?\s*$/i;
 const MUSIC_REQUEST_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+)?(?:saya\s+|aku\s+)?(?:minta|pengen|ingin|mau|dengarkan|dengerin)\s+(?:lagu|musik)(?:nya)?\s+(.+?)(?:\s+(?:dong|ya|deh))?\s*$/i;
 const MUSIC_SEARCH_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+)?(?:cari|carikan|ganti|gantikan|gantiin)\s+(?:lagu|musik)(?:nya)?\b\s*(?:jadi\s+|ke\s+|dengan\s+|sama\s+)?(.*?)(?:\s+di\s+(youtube|yt|spotify|sp))?\s*$/i;
+// Hanya perintah JELAS yang boleh memutar/mengganti musik
+// (log 2026-12-17 20:25-20:26: keluhan "ganti musiknya sendiri?"
+// dibaca parser sebagai perintah ganti lagu "sendiri?", dan
+// fragment generik "Putar lagu." mengganti Slank yang baru jalan).
+// Keluhan/pertanyaan tentang musik, kata persetujuan polos
+// ("boleh"), dan fragment tanpa judul/genre/artis BUKAN perintah
+// putar/ganti — itu obrolan biasa yang harus dijawab, bukan
+// dieksekusi. Perintah bebas Chandra tetap jalan: "putar lagu
+// dangdut koplo", "ganti lagu rhoma irama", "carikan lagu
+// akustik", "boleh putar lagu Slank?", "buka musik", "cari lagu
+// lain", "ganti lagu" (berikutnya), berhenti/jeda tetap kontrol.
+const MUSIC_COMPLAINT_RE = /\b(?:kenapa|mengapa|kok|tiba[- ]?tiba|tanpa\s+(?:saya\s+|aku\s+)?(?:perintah|disuruh|diminta|minta)|(?:nggak|tidak|gak|ndak)\s+ada\s+perintah|(?:musiknya|lagunya|musik|lagu)\s+sendiri|(?:jalan|berubah|ganti|memutar|putar|nyala|hidup)\s+sendiri|sendiri\s*[?])\b/i;
+const MUSIC_GENERIC_QUERY_RE = /^(?:lagu|musik|lagunya|musiknya|boleh|sendiri|apa|apaan|apa\s+ya|yang\s+mana|mana|gimana|bagaimana|kenapa|mengapa|kok|siapa|dong|ya|deh|tolong|coba)[.!?…\s]*$/i;
+function isMusicComplaintOrQuestion(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (MUSIC_COMPLAINT_RE.test(t)) return true;
+  // Pertanyaan yang MEMBAHAS musik (bukan meminta diputar):
+  // diawali kata tanya, atau "…musik/lagu…?" tanpa kata perintah
+  // putar/cari/ganti/buka/minta yang jelas di depannya.
+  if (/^(?:apa|apaan|kenapa|mengapa|kok|bagaimana|gimana|siapa|kapan)\b/i.test(t)) return true;
+  if (/\?\s*$/.test(t) && /\b(?:musik|lagu)(?:nya)?\b/i.test(t) &&
+      !/^\s*(?:(?:nusa)[,\s]*)?(?:tolong\s+|coba\s+|boleh\s+|bisa\s+)?(?:putar|putarkan|mainkan|play|cari|carikan|ganti|gantikan|buka|minta|pengen|ingin|mau|nyalakan|hidupkan)\b/i.test(t)) return true;
+  return false;
+}
+function isGenericMusicFragment(text) {
+  const t = String(text || '').trim().replace(/[.!?…\s]+$/g, '');
+  // Persetujuan/fragment polos tanpa objek perintah.
+  if (/^(?:boleh|oke|ok|ya|iya|sip|siap|putar\s+(?:lagu|musik)(?:nya)?|mainkan\s+(?:lagu|musik)(?:nya)?|play\s+(?:lagu|musik)(?:nya)?)$/i.test(t)) return true;
+  return false;
+}
 function parseMusicCommand(text) {
   const s = String(text || '');
+  if (isMusicComplaintOrQuestion(s) || isGenericMusicFragment(s)) return null;
   let query, rawPlatform, o = null;
   const m = MUSIC_RE.exec(s);
   const vm = VIDEO_WATCH_RE.exec(s);
@@ -3252,8 +3306,16 @@ function parseMusicCommand(text) {
   }
   // "Minta lagu apa?" (log 2026-12-17 16:01) adalah pertanyaan,
   // bukan judul: kata tanya polos tidak boleh dicari sebagai lagu.
-  if (/^(apa|apaan|apa\s+ya|yang\s+mana|mana|gimana|bagaimana|kenapa|siapa)[.!?…\s]*$/i.test(query)) return null;
-  if (!query || /^(lagu|musik)$/i.test(query)) query = 'musik';
+  // Fragment generik ("Putar lagu.", query "boleh"/"sendiri")
+  // juga bukan perintah. Pengecualian hanya perintah eksplisit
+  // tanpa judul yang memang jelas maksudnya: "buka musik" atau
+  // platform disebut ("putar lagu di spotify").
+  query = String(query || '').trim().replace(/[.!?…\s]+$/g, '').replace(/\s+(dong|ya|deh)$/i, '');
+  if (MUSIC_GENERIC_QUERY_RE.test(query) || !query) {
+    if (!vm && (o || rawPlatform)) query = 'musik';
+    else return null;
+  }
+  if (isMusicComplaintOrQuestion(query)) return null;
   const isSpotify = rawPlatform === 'spotify' || rawPlatform === 'sp';
   const platform = isSpotify ? 'spotify' : 'youtube';
   const platformName = isSpotify ? 'Spotify' : 'YouTube';
@@ -4123,9 +4185,19 @@ const EMBEDDED_COMMAND_RES = [
 function extractEmbeddedLiveCommand(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (!t) return null;
-  for (const re of EMBEDDED_COMMAND_RES) {
-    const m = re.exec(t);
-    if (m) return m[0].trim();
+  // Keluhan/pertanyaan/fragment generik bukan perintah putar/ganti
+  // (log 2026-12-17: "ganti musiknya sendiri?" tertanam di
+  // transkrip lalu diekstrak jadi perintah). Kontrol berhenti/
+  // jeda/volume di kalimat yang sama tetap boleh jalan.
+  const complaint = isMusicComplaintOrQuestion(t) || isGenericMusicFragment(t);
+  for (let i = 0; i < EMBEDDED_COMMAND_RES.length; i++) {
+    if (complaint && i >= 5) continue; // pola putar/cari/ganti/tonton
+    const m = EMBEDDED_COMMAND_RES[i].exec(t);
+    if (!m) continue;
+    const cmd = m[0].trim();
+    if (i >= 5 && (isMusicComplaintOrQuestion(cmd) || isGenericMusicFragment(cmd) ||
+        /\b(?:lagu|musik)(?:nya)?\s+(?:sendiri|boleh)\b/i.test(cmd))) continue;
+    return cmd;
   }
   return null;
 }
