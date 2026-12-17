@@ -4166,37 +4166,123 @@ function extractAddressedSpeech(text) {
 function speechWords(text) {
   return String(text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
 }
-function isEchoOfNusa(L, text) {
+function isEchoOfNusa(L, text, opts) {
   const w = speechWords(text);
-  if (w.length < 2 || !L) return false;
+  if (w.length < 1 || !L) return false;
   const now = Date.now();
+  const suspect = Boolean(opts && opts.suspect);
+  // Pengakuan pendek Nusa yang bergema ("Iya, Chandra.",
+  // "Siap, Chandra. Saya tunggu.") dikenali sebagai pola gema
+  // bila baru saja ada audio keluar / giliran tersangka.
+  const norm = w.join(' ');
+  if ((suspect || (L.modelHeardUntil && now < L.modelHeardUntil + 8000)) &&
+      /^(iya|siap|baik|oke|ok|betul|benar) chandra( saya (mendengarkan|tunggu|dengarkan))?$/.test(norm)) return true;
+  if (w.length < 2) return false;
   // Teks yang SEDANG diucapkan giliran ini ikut dibandingkan (dulu
   // hanya teks giliran selesai): gema pengakuan musik "Siap, saya
   // putarkan…" masuk mic selagi kalimat itu belum difinalisasi,
   // jadi tidak pernah dikenali dan memicu flush beruntun
   // (log 2026-12-17 18:43-18:45, 10 flush/2 menit).
   const candidates = [];
-  if (L.modelText) candidates.push({ text: L.modelText, at: L.lastModelAudioAt || now });
+  if (L.modelText) candidates.push({ text: L.modelText, at: L.lastModelAudioOutAt || L.lastModelAudioAt || now, heardUntil: L.modelHeardUntil || 0 });
   if (Array.isArray(L.recentModelTexts)) candidates.push(...L.recentModelTexts);
   for (const r of candidates) {
-    if (now - r.at > 15000) continue; // gema speaker tiba hitungan detik, bukan 45 dtk (obrolan biasa ikut tertahan)
+    // Jam terdengar, bukan jam finalisasi: gema bisa tiba sampai
+    // ~8 dtk sesudah suara selesai terdengar dari speaker.
+    const heardUntil = r.heardUntil || (r.at + 6000);
+    if (now > heardUntil + 8000) continue;
     const rw = speechWords(r.text);
     if (rw.length < 2) continue;
     const set = new Set(rw);
     const matched = w.filter((x) => set.has(x)).length;
-    // Potongan gema pendek (2 kata, mis. "siap saya") cukup bila
-    // semua katanya kata Nusa dan audionya baru saja keluar.
-    if (matched >= 2 && matched === w.length && now - r.at < 8000) return true;
-    if (matched >= 3 && matched / w.length >= 0.75) return true; // mayoritas ucapan terdengar = kata Nusa sendiri
+    // Potongan gema pendek cukup bila semua katanya kata Nusa.
+    if (matched >= 2 && matched === w.length) return true;
+    if (matched >= 3 && matched / w.length >= 0.75) return true;
+    // Giliran tersangka (mulai selagi/<=2 dtk sesudah Nusa
+    // terdengar): ambang diturunkan, salah dengar sedikit tidak
+    // boleh meloloskan gema sebagai ucapan Chandra.
+    if (suspect && matched >= 2 && matched / w.length >= 0.6) return true;
   }
   return false;
 }
 function rememberModelText(L, text) {
   const t = String(text || '').trim();
   if (!L || t.length < 8 || isDiamMarker(t) || containsGenericRefusal(t)) return;
-  L.recentModelTexts = (L.recentModelTexts || []).filter((r) => Date.now() - r.at < 45000);
-  L.recentModelTexts.push({ text: t, at: Date.now() });
-  if (L.recentModelTexts.length > 4) L.recentModelTexts.splice(0, L.recentModelTexts.length - 4);
+  const now = Date.now();
+  L.recentModelTexts = (L.recentModelTexts || []).filter((r) => now < (r.heardUntil || r.at) + 20000);
+  L.recentModelTexts.push({ text: t, at: L.lastModelAudioOutAt || now, heardUntil: L.modelHeardUntil || now });
+  if (L.recentModelTexts.length > 6) L.recentModelTexts.splice(0, L.recentModelTexts.length - 6);
+}
+// ---- Lapis 2 karantina giliran tersangka (double-bicara) ----
+// Giliran masuk yang mulai selagi Nusa bicara / <=2 dtk sesudah
+// suaranya selesai terdengar = tersangka gema speaker. Hanya
+// giliran tersangka yang ditahan (teks+audio+alat) sampai
+// transkrip masuk dinilai; cek gema DIDAHULUKAN sebelum cek
+// "ditujukan/intent" (gema kalimat Nusa sendiri hampir selalu
+// mengandung kata saya/mau/lagu). Giliran normal di luar
+// jendela gema mengalir segera seperti semula.
+function liveEchoWindowNow(L) {
+  if (!L) return false;
+  if (L.systemTurnUntil && Date.now() < L.systemTurnUntil) return false;
+  if (L.speaking) return true;
+  return Boolean(L.modelHeardUntil && Date.now() < L.modelHeardUntil + 2000);
+}
+function markLiveSuspectTurn(ws, L, why) {
+  if (!L || L.turnSuspect) return;
+  if (L.systemTurnUntil && Date.now() < L.systemTurnUntil) return;
+  L.turnSuspect = true;
+  L.turnSuspectAt = Date.now();
+  console.log(`[echo-quarantine] giliran tersangka (${why || 'jendela gema'}) — teks/audio/alat ditahan sampai transkrip dinilai`);
+}
+function liveSuspectVerdict(ws, L) {
+  if (!L || !L.turnSuspect) return 'clean';
+  const text = String(L.suspectUserText || L.userText || '').trim();
+  if (!text) return 'wait';
+  if (isEchoOfNusa(L, text, { suspect: true })) return 'echo';
+  if (isWakeCall(text)) return 'clean';
+  if (isAddressedToNusa(text, ws)) return 'clean';
+  if (speechWords(text).length >= 3) return 'clean'; // obrolan biasa, bukan gema
+  // Ucapan pendek biasa Chandra ("gimana kabarnya", "tes lagi")
+  // yang katanya bukan kata Nusa sendiri = bersih, bukan ambigu.
+  const w = speechWords(text);
+  const candidates = [];
+  if (L.modelText) candidates.push(L.modelText);
+  if (Array.isArray(L.recentModelTexts)) for (const r of L.recentModelTexts) candidates.push(r.text);
+  let maxOverlap = 0;
+  for (const c of candidates) {
+    const set = new Set(speechWords(c));
+    const matched = w.filter((x) => set.has(x)).length;
+    if (w.length) maxOverlap = Math.max(maxOverlap, matched / w.length);
+  }
+  if (maxOverlap < 0.5) return 'clean';
+  return 'wait'; // potongan pendek mirip kata Nusa: tunggu transkrip lengkap
+}
+function liveQuarantineHold(ws, L) {
+  return Boolean(L && L.turnSuspect && liveSuspectVerdict(ws, L) !== 'clean');
+}
+function clearLiveSuspectTurn(L) {
+  if (!L) return;
+  L.turnSuspect = false;
+  L.turnSuspectAt = 0;
+  L.suspectUserText = '';
+  if (L.suspectTimer) { clearTimeout(L.suspectTimer); L.suspectTimer = null; }
+}
+function armLiveSuspectTimer(ws, L) {
+  if (!L || L.suspectTimer || L.diamFlushed) return;
+  L.suspectTimer = setTimeout(() => {
+    L.suspectTimer = null;
+    if (ws._live !== L || L.diamFlushed) return;
+    const verdict = liveSuspectVerdict(ws, L);
+    if (verdict === 'echo') {
+      console.log('[echo-quarantine] terbukti gema — tidak dilepas, dibuang di akhir giliran');
+      return;
+    }
+    if (verdict === 'clean') { liveFlushHeld(ws, L); return; }
+    // Masih ambigu sesudah 1,5 dtk: jangan bunyi/bertindak
+    // sendiri; tahan sampai akhir giliran, finalisasi menilai.
+    console.log('[echo-quarantine] masih ambigu — tetap ditahan sampai akhir giliran');
+  }, 1500);
+  if (L.suspectTimer.unref) L.suspectTimer.unref();
 }
 // Gerbang tidak boleh membuang Chandra di tengah musik (keluhan
 // 2026-12-16: minta lagu akustik dibuang/salah dengar). Ucapan yang
@@ -4261,6 +4347,7 @@ function musicLyricGateNow(ws) {
 // menjawab. Bila bukti baru muncul belakangan, balon transkrip +
 // histori tetap dibuang di liveFinalizeTurn (liveGateDrop).
 function liveGateProvenDrop(ws, L) {
+  if (L.turnSuspect && liveSuspectVerdict(ws, L) === 'echo') return true;
   const userText = (L.userText || '').trim();
   if (!userText) return false; // belum ada bukti apa-apa: alirkan
   if (isEchoOfNusa(L, userText)) return true;
@@ -4269,6 +4356,10 @@ function liveGateProvenDrop(ws, L) {
 }
 function liveGateDrop(ws, L, userText, modelText) {
   if (!userText && !modelText) return false;
+  if (L.turnSuspect && liveSuspectVerdict(ws, L) === 'echo') return true;
+  // Tersangka yang sampai akhir giliran tetap ambigu (potongan
+  // pendek / tanpa transkrip) tidak boleh bunyi sendiri.
+  if (L.turnSuspect && liveSuspectVerdict(ws, L) === 'wait' && modelText) return true;
   if (userText && isEchoOfNusa(L, userText)) return true; // gema suara sendiri
   const now = Date.now();
   const music = musicLyricGateNow(ws);
@@ -4306,6 +4397,20 @@ function isNearDuplicateReply(L, userText, modelText) {
 // seperti semula. PCM-nya persis sama, bungkusnya 25% lebih ringkas
 // (hemat data wifi Chandra 2026-12-17, kualitas Puck tidak berubah).
 function sendLiveAudioOut(ws, base64Data) {
+  // Jam terdengar: durasi PCM 24 kHz yang dikirim + tunda
+  // jitter/elemen media/Bluetooth (~1,2 dtk). Dipakai jendela
+  // tersangka + pengenalan gema, bukan jam finalisasi.
+  try {
+    const L = ws._live;
+    if (L) {
+      const bytes = Math.floor(String(base64Data).length * 3 / 4);
+      const durMs = bytes / 2 / 24000 * 1000;
+      const now = Date.now();
+      L.audioOutUntilWall = Math.max(now, L.audioOutUntilWall || 0) + durMs;
+      L.lastModelAudioOutAt = now;
+      L.modelHeardUntil = L.audioOutUntilWall + 1200;
+    }
+  } catch (_) {}
   if (ws._binaryAudio) {
     const pcm = Buffer.from(base64Data, 'base64');
     const frame = Buffer.allocUnsafe(pcm.length + 1);
@@ -4331,7 +4436,10 @@ function liveFinalizeTurn(ws) {
   const hadActivity = L.speaking || userText || modelText;
   const refusalTurn = rawRefusalTurn;
   const gateDrop = !diamTurn && !refusalTurn && liveGateDrop(ws, L, userText, modelText);
-  if (gateDrop) console.log('[gate] Lirik/gema di tengah musik diabaikan:', (userText || modelText).slice(0, 60));
+  if (gateDrop && L.turnSuspect) console.log('[echo-quarantine] giliran gema dibuang total (tidak bunyi/tampil/histori/alat):', (userText || modelText).slice(0, 60));
+  else if (gateDrop) console.log('[gate] Lirik/gema di tengah musik diabaikan:', (userText || modelText).slice(0, 60));
+  const wasSuspect = Boolean(L.turnSuspect);
+  clearLiveSuspectTurn(L);
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
@@ -4628,6 +4736,9 @@ function liveSavePartialTurn(ws) {
   L.heldTokens = '';
   L.heldAudio = [];
   L.diamTail = '';
+  const suspectEcho = Boolean(L.turnSuspect && liveSuspectVerdict(ws, L) !== 'clean');
+  clearLiveSuspectTurn(L);
+  if (suspectEcho) { console.log('[echo-quarantine] giliran parsial gema tidak disimpan ke histori'); return; }
   if (isDiamMarker(modelText)) return;
   if (!userText && !modelText) return;
   if (userText && isStopCommand(userText)) return;
@@ -4651,6 +4762,7 @@ function liveSavePartialTurn(ws) {
 function liveFlushHeld(ws, L) {
   if (L.diamFlushed) return;
   if (L.gateHoldTimer) { clearTimeout(L.gateHoldTimer); L.gateHoldTimer = null; }
+  if (L.suspectTimer) { clearTimeout(L.suspectTimer); L.suspectTimer = null; }
   L.diamFlushed = true;
   const [t, tail] = splitDiamTail(stripGenericRefusal(stripLeadingDiamMarker(L.heldTokens || '')));
   L.diamTail = tail;
@@ -4676,6 +4788,13 @@ function armLiveGateHoldTimer(ws, L) {
     L.gateHoldTimer = null;
     if (ws._live !== L || L.diamFlushed) return;
     if (nusaStandby(ws, L) && !isWakeCall(L.userText)) return;
+    // Timer TIDAK boleh melepas gema terbukti / giliran tersangka
+    // yang belum bersih (bug perbaikan sebelumnya).
+    if (liveGateProvenDrop(ws, L) || liveQuarantineHold(ws, L)) {
+      console.log('[echo-quarantine] timer pelepas tidak melepas gema/tersangka');
+      armLiveSuspectTimer(ws, L);
+      return;
+    }
     const held = L.heldTokens || '';
     const heldAudioChars = (L.heldAudio || []).reduce((n, d) => n + String(d).length, 0);
     if ((!couldBeDiamMarker(held) && !couldBeGenericRefusal(held)) || heldAudioChars > 96000) {
@@ -4693,8 +4812,12 @@ function liveHoldModelText(ws, L, t) {
     return;
   }
   L.heldTokens = (L.heldTokens || '') + t;
-  // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
-  // sudah terbukti lirik/gema; selain itu mengalir segera.
+  // Karantina tersangka + gerbang lirik/gema: token ditahan
+  // sampai transkrip membuktikan bukan gema; selain itu mengalir.
+  if (liveQuarantineHold(ws, L)) {
+    armLiveSuspectTimer(ws, L);
+    return;
+  }
   if (liveGateProvenDrop(ws, L)) {
     armLiveGateHoldTimer(ws, L);
     return;
@@ -4741,6 +4864,9 @@ function handleLiveMessage(ws, msg) {
     const sessionAtCall = L.session;
     const callAt = Date.now();
     const standbyAtCall = nusaStandby(ws, L) && !isWakeCall(L.userText);
+    // Alat dari giliran tersangka gema (di luar musik pun) wajib
+    // karantina: web_search jalan sendiri 2026-12-17 20:02.
+    if (liveEchoWindowNow(L) && !isWakeCall(L.userText)) markLiveSuspectTurn(ws, L, 'alat di jendela gema');
     const turnSeqAtCall = L.turnSeq || 0;
     // Konteks alat per giliran Live: penjaga satu perintah perangkat;
     // liveSession dipakai look_and_answer untuk menunggu frame masuk ke
@@ -4764,12 +4890,18 @@ function handleLiveMessage(ws, msg) {
       // masuk bisa telat dari tool call, jadi tunggu sebentar lalu
       // nilai. Di luar musik (termasuk jendela gema setelah Nusa
       // bicara) alat jalan segera tanpa tunggu 700 ms.
-      if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall) {
-        await new Promise((r) => setTimeout(r, 700));
+      if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall || liveQuarantineHold(ws, L)) {
+        // Tunggu transkrip dinilai (maks ~1,5 dtk untuk tersangka).
+        const waitUntil = Date.now() + (L.turnSuspect ? 1500 : 700);
+        while (Date.now() < waitUntil && liveQuarantineHold(ws, L)) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        if (!L.turnSuspect) await new Promise((r) => setTimeout(r, 700));
       }
       if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) ||
+          liveQuarantineHold(ws, L) ||
           (standbyAtCall && ((L.turnSeq || 0) !== turnSeqAtCall || !isWakeCall(L.userText)))) {
-        console.log('[gate] Alat dari lirik/gema/siaga ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
+        console.log('[echo-quarantine] Alat dari lirik/gema/siaga ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
         try {
           const r = L.session && L.session.sendToolResponse({ functionResponses: msg.toolCall.functionCalls.map((fc) => ({
             id: fc.id, name: _normToolName(fc.name),
@@ -4836,7 +4968,7 @@ function handleLiveMessage(ws, msg) {
     // gema suara Nusa sendiri, atau lirik terbukti selagi musik,
     // yang tidak flush. Transkrip kosong/telat = potongan Chandra.
     const newSpeech = newSpeechSinceSpeaking(L);
-    const echoInterrupt = isEchoOfNusa(L, newSpeech) || isEchoOfNusa(L, L.userText) && speechWords(newSpeech).length >= 2 ||
+    const echoInterrupt = isEchoOfNusa(L, newSpeech, { suspect: liveEchoWindowNow(L) }) || isEchoOfNusa(L, L.userText) && speechWords(newSpeech).length >= 2 ||
       (musicLyricGateNow(ws) && newSpeech && !isAddressedToNusa(newSpeech, ws));
     if (echoInterrupt) {
       console.log('[gate] Interupsi lirik/gema diabaikan — playback Nusa tidak di-flush');
@@ -4872,6 +5004,12 @@ function handleLiveMessage(ws, msg) {
   }
   if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
     if (L.pendingInterrupt) { clearTimeout(L.pendingInterrupt.timer); L.pendingInterrupt = null; }
+    // Model mulai bicara di jendela gema tanpa transkrip bersih:
+    // tersangka sampai transkrip membuktikan ucapan Chandra.
+    if (!L.diamFlushed && liveEchoWindowNow(L) && !isWakeCall(L.userText) &&
+        speechWords(L.userText).length < 3 && !isAddressedToNusa(L.userText, ws)) {
+      markLiveSuspectTurn(ws, L, 'model bicara di jendela gema');
+    }
     for (const part of sc.modelTurn.parts) {
       if (part.inlineData && part.inlineData.data) {
         if (!L.speaking) L.userTextAtSpeakStart = L.userText || '';
@@ -4879,12 +5017,11 @@ function handleLiveMessage(ws, msg) {
         if (!L.diamFlushed && (couldBeDiamMarker(L.modelText || '') ||
             couldBeGenericRefusal(L.modelText || '') ||
             (nusaStandby(ws, L) && !isWakeCall(L.userText)) ||
+            liveQuarantineHold(ws, L) ||
             liveGateProvenDrop(ws, L))) {
           (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
-          // Timer pelepas juga di jalur audio (dulu hanya teks):
-          // transkrip telat tidak boleh menahan suara sampai
-          // akhir giliran lalu meledak terpotong-potong.
-          armLiveGateHoldTimer(ws, L);
+          if (liveQuarantineHold(ws, L)) armLiveSuspectTimer(ws, L);
+          else armLiveGateHoldTimer(ws, L);
         } else {
           if (!L.diamFlushed) liveFlushHeld(ws, L);
           if (!L.speaking) {
@@ -4904,14 +5041,23 @@ function handleLiveMessage(ws, msg) {
     // masuk yang persis sama tidak boleh menggandakannya.
     const incoming = sc.inputTranscription.text;
     const existing = (L.userText || '').trim().toLowerCase();
+    const inEchoWindow = liveEchoWindowNow(L);
     if (!(existing && incoming.trim().toLowerCase() === existing)) L.userText += incoming;
+    if (inEchoWindow && incoming.trim()) {
+      // Ucapan baru yang tiba selagi/baru sesudah Nusa terdengar:
+      // tersangka; yang dinilai potongan barunya, bukan perintah
+      // lama yang memicu jawaban Nusa.
+      const fresh = newSpeechSinceSpeaking(L) || incoming.trim();
+      if (!L.turnSuspect) { markLiveSuspectTurn(ws, L, 'transkrip di jendela gema'); L.suspectUserText = fresh; }
+      else if (fresh.length > String(L.suspectUserText || '').length) L.suspectUserText = fresh;
+    }
     // Keputusan flush yang ditunda (interupsi sebelum transkrip):
     // transkrip sekarang membuktikan siapa yang menyela.
     if (L.pendingInterrupt && speechWords(newSpeechSinceSpeaking(L)).length >= 2) {
       clearTimeout(L.pendingInterrupt.timer);
       L.pendingInterrupt = null;
       const ns = newSpeechSinceSpeaking(L);
-      const echoNow = isEchoOfNusa(L, ns) ||
+      const echoNow = isEchoOfNusa(L, ns, { suspect: true }) ||
         (musicLyricGateNow(ws) && !isAddressedToNusa(ns, ws));
       if (echoNow) {
         console.log('[gate] Interupsi lirik/gema diabaikan — playback Nusa tidak di-flush');
@@ -4922,8 +5068,16 @@ function handleLiveMessage(ws, msg) {
       liveFinalizeTurn(ws);
       return;
     }
-    // Ucapan terbukti ditujukan ke Nusa: lepas jawaban yang ditahan.
-    if (!L.diamFlushed && isAddressedToNusa(L.userText) && !(nusaStandby(ws, L) && !isWakeCall(L.userText)) && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
+    // Cek gema SEBELUM intent: gema kalimat Nusa sendiri sering
+    // mengandung kata saya/mau/lagu dan dulu melepas jawaban.
+    if (L.turnSuspect && liveSuspectVerdict(ws, L) === 'echo') {
+      console.log('[echo-quarantine] transkrip terbukti gema speaker — jawaban/alat tidak dilepas:', String(L.suspectUserText || L.userText || '').slice(0, 60));
+    } else if (!L.diamFlushed && !liveQuarantineHold(ws, L) &&
+        (isAddressedToNusa(L.userText) || (L.turnSuspect && liveSuspectVerdict(ws, L) === 'clean')) &&
+        !(nusaStandby(ws, L) && !isWakeCall(L.userText)) && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) {
+      if (L.turnSuspect) console.log('[echo-quarantine] terbukti ucapan Chandra — dilepas utuh');
+      liveFlushHeld(ws, L);
+    }
   }
   if (sc.outputTranscription && typeof sc.outputTranscription.text === 'string') {
     liveHoldModelText(ws, L, sc.outputTranscription.text);
@@ -5610,6 +5764,11 @@ wss.on('connection', (ws, req) => {
           // fallback destination di perangkat Chandra.
           const word = (v) => String(v || '').replace(/[^a-zA-Z0-9:_| .-]/g, '').slice(0, 140);
           console.log(`[audio-route] event=${word(msg.event)} paused=${msg.paused === true} fallback=${msg.fallback === true} failStreak=${isFinite(Number(msg.failStreak)) ? Number(msg.failStreak) : 0} ctx=${word(msg.ctx)} sink=${word(msg.sink)}`);
+          return;
+        }
+        if (msg.type === 'echo_log') {
+          const word = (v) => String(v || '').replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 40);
+          console.log(`[echo-hold] event=${word(msg.event)} rms=${isFinite(Number(msg.rms)) ? Number(msg.rms) : 0}`);
           return;
         }
         if (msg.type === 'music_state') {
