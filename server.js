@@ -4179,15 +4179,15 @@ function isEchoOfNusa(L, text) {
   if (L.modelText) candidates.push({ text: L.modelText, at: L.lastModelAudioAt || now });
   if (Array.isArray(L.recentModelTexts)) candidates.push(...L.recentModelTexts);
   for (const r of candidates) {
-    if (now - r.at > 45000) continue;
+    if (now - r.at > 15000) continue; // gema speaker tiba hitungan detik, bukan 45 dtk (obrolan biasa ikut tertahan)
     const rw = speechWords(r.text);
     if (rw.length < 2) continue;
     const set = new Set(rw);
     const matched = w.filter((x) => set.has(x)).length;
     // Potongan gema pendek (2 kata, mis. "siap saya") cukup bila
     // semua katanya kata Nusa dan audionya baru saja keluar.
-    if (matched >= 2 && matched === w.length && now - r.at < 10000) return true;
-    if (matched >= 3 && matched / Math.min(w.length, rw.length) >= 0.6) return true;
+    if (matched >= 2 && matched === w.length && now - r.at < 8000) return true;
+    if (matched >= 3 && matched / w.length >= 0.75) return true; // mayoritas ucapan terdengar = kata Nusa sendiri
   }
   return false;
 }
@@ -4319,6 +4319,7 @@ function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
   if (L.pendingInterrupt) { clearTimeout(L.pendingInterrupt.timer); L.pendingInterrupt = null; }
+  if (L.gateHoldTimer) { clearTimeout(L.gateHoldTimer); L.gateHoldTimer = null; }
   L.turnSeq = (L.turnSeq || 0) + 1;
   const userText = correctUserTranscript(L.userText || '');
   let modelText = correctKnownNames((L.modelText || '').trim(), userText);
@@ -4673,7 +4674,20 @@ function liveHoldModelText(ws, L, t) {
   L.heldTokens = (L.heldTokens || '') + t;
   // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
   // sudah terbukti lirik/gema; selain itu mengalir segera.
-  if (liveGateProvenDrop(ws, L)) return;
+  if (liveGateProvenDrop(ws, L)) {
+    // Batas tahan gerbang 2,5 dtk: aliran teks+suara tidak boleh
+    // berhenti bermenit-menit menunggu akhir giliran (keluhan
+    // 2026-12-17 malam teks ikut berhenti, balasan muncul tiap
+    // 8-25 dtk terfragmentasi). Lewat batas, lepas mengalir.
+    if (!L.gateHoldTimer) {
+      L.gateHoldTimer = setTimeout(() => {
+        L.gateHoldTimer = null;
+        if (ws._live === L && !L.diamFlushed && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
+      }, 2500);
+      if (L.gateHoldTimer.unref) L.gateHoldTimer.unref();
+    }
+    return;
+  }
   if (nusaStandby(ws, L) && !isWakeCall(L.userText)) return;
   if (!couldBeDiamMarker(L.heldTokens) && !couldBeGenericRefusal(L.heldTokens)) liveFlushHeld(ws, L);
 }
