@@ -953,6 +953,21 @@ app.get('/health', (req, res) => {
   });
 });
 
+// SEMENTARA (2026-12-17): contoh suara bahasa Indonesia untuk rencana Nusa.
+// Teks tetap, suara dari daftar putih, maks 22 panggilan per proses, token
+// wajib. HAPUS endpoint ini sesudah contoh selesai dibuat.
+let ttsSampleCount = 0;
+app.get('/tts-sample-nusa', async (req, res) => {
+  if (req.query.k !== 'c0307cf902c768ed') return res.sendStatus(404);
+  if (++ttsSampleCount > 22) return res.status(429).json({ error: 'batas contoh tercapai' });
+  const out = await geminiTTS('Halo Chandra, saya Nusa. Senang bisa ngobrol denganmu hari ini.', String(req.query.voice || 'Kore'));
+  if (!out) return res.status(502).json({ error: 'TTS gagal / kuota habis' });
+  res.set('Content-Type', 'audio/wav');
+  res.set('X-Voice', out.voice);
+  res.set('X-Model', out.model);
+  res.send(out.wav);
+});
+
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/voice' });
 
