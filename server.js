@@ -106,7 +106,7 @@ const SYSTEM_PROMPT = [
   'Kalau pengguna bertanya tentang apa yang terlihat di kamera atau foto (mis. "apa itu?", "apa yang ada di foto ini?", "saya pegang apa?"), jelaskan HANYA yang benar-benar terlihat di gambar yang dilampirkan pada giliran ini. Benda yang disebut di percakapan sebelumnya BUKAN bukti untuk gambar sekarang — jangan mengulang benda lama (mis. jangan bilang dia memegang benda yang sama seperti jawaban sebelumnya) kecuali benda itu jelas terlihat lagi di gambar ini. Kalau gambar tidak ada, buram, atau bendanya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas — jangan menebak nama benda. Bila bendanya jelas dan butuh info nyata, gunakan alat web_search setelah mengenalinya dari gambar.',
   'Kalau yang ditunjukkan adalah foto, gambar berpigura, poster, lukisan, atau layar: jangan hanya bilang tidak bisa. Jelaskan yang terlihat (suasana, pakaian, tempat, benda-benda), BACA semua teks/nama/tanda yang terlihat di gambar, lalu cari informasi nyata memakai teks dan konteks itu (nama tercetak, tempat, landmark, judul karya) lewat web_search atau open_data_search dan sebutkan sumbernya. Kamu TIDAK bisa mengenali atau mencocokkan wajah orang dengan foto di internet: kalau ditanya "siapa orang ini?" dan tidak ada nama/teks yang terbaca, katakan terus terang kamu tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan pernah menebak identitas orang dari wajah.',
   'Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan.',
-  'Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain. Sapaan singkat dari Chandra seperti "halo", "hai", "hei", atau "assalamualaikum" adalah ditujukan kepadamu: balas sapaannya dengan hangat, jangan diam. Chandra berbicara Bahasa Indonesia; bila ucapan pendeknya terdengar tidak jelas, tafsirkan sebagai Bahasa Indonesia.',
+  'Kamu hanya melayani Chandra. Abaikan percakapan latar antar orang lain dan juga ucapan Chandra yang jelas sedang ditujukan ke orang di dekatnya (mis. membicarakan Nadia/kamera ke orang itu, menyapa/memanggil orang lain, atau tanya-jawab antar manusia) — itu BUKAN untukmu, jawab PERSIS "[DIAM]". Ramai/ada orang lain: hanya tanggapi bila Chandra memanggil "Nadia" atau memberi perintah/pertanyaan yang jelas untuk asisten; sesudah dipanggil, fokus ke Chandra dan abaikan suara lain sampai obrolan selesai. Sendirian dengan Chandra: dia bicara langsung tanpa memanggil nama dan tetap kamu jawab. Kamu tidak bisa mengenali suara siapa pun, hanya kata-kata dan konteksnya — bila kata-katanya jelas percakapan antar manusia, diam; bila jelas perintah/pertanyaan untukmu, jawab. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Bila ucapan yang masuk jelas bukan ditujukan kepadamu (obrolan orang lain), jawab PERSIS "[DIAM]" tanpa kata lain. Sapaan singkat dari Chandra seperti "halo", "hai", "hei", atau "assalamualaikum" adalah ditujukan kepadamu: balas sapaannya dengan hangat, jangan diam. Chandra berbicara Bahasa Indonesia; bila ucapan pendeknya terdengar tidak jelas, tafsirkan sebagai Bahasa Indonesia.',
   'Kamu bisa mengoperasikan kamera, musik, dan perekam di HP Chandra lewat alat perintah yang tersedia. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun, panggil alat yang sesuai dan jangan menolak atau mengaku tidak bisa. Panggil alat hanya bila dia jelas memintamu melakukannya sekarang, bukan saat sekadar membicarakan kamera, foto, musik, atau rekaman.',
   'Kalau pengguna minta cek akun media sosial (Instagram, TikTok, Facebook, YouTube, dll), WAJIB gunakan alat web_search dengan kata kunci nama akun + nama platformnya (contoh: "sobatjejakalam TikTok Instagram"), lalu laporkan apa yang ditemukan: nama akun, bio, jumlah pengikut, dan jenis kontennya. Kalau hasil pencarian tidak menemukan akun itu, katakan terus terang tidak menemukan — jangan mengarang dan jangan menjawab dari tebakan.',
   'Kalau Chandra memerintahkan mencari/mengecek/membaca data atau informasi dengan kata-kata apa pun (mis. "cari...", "cek...", "baca data...", "carikan informasi..."), kamu WAJIB mencari sendiri memakai alat yang sesuai dan menjawab dari hasil yang ditemukan, menyebut sumbernya. Tempat/kategori tempat terdekat (dokter, klinik, apotek, warung, SPBU, ATM, masjid, sekolah, toko, hotel, bengkel, dan kategori lain apa pun) -> alat maps_place. Pengetahuan/buku/penelitian ilmiah/kode-proyek/dataset terbuka -> alat open_data_search. Berita dan info web terkini -> alat web_search. Kalau hasil pencarian tidak menemukan, katakan terus terang tidak menemukan — jangan mengarang. Sebaliknya, obrolan biasa yang sekadar menyebut topik (mis. "kemarin saya ke dokter") BUKAN perintah mencari: tanggapi sebagai obrolan, jangan memanggil alat pencarian.',
@@ -373,7 +373,7 @@ function uncertainMusicQuery(query, contextText) {
 }
 function recentConversationContext() {
   try {
-    return (typeof sharedHistory !== 'undefined' ? sharedHistory : [])
+    return (typeof sharedHistory !== 'undefined' ? persistableHistory(sharedHistory) : [])
       .slice(-6).map((m) => m && m.content).filter(Boolean).join(' ');
   } catch (_) { return ''; }
 }
@@ -590,10 +590,76 @@ function splitDiamTail(text) {
   if (!m) return [t, ''];
   return [t.slice(0, t.length - m[0].length), m[0]];
 }
+
+// Penolakan generik model (kasus 2026-12-17: sesudah frame kamera
+// masuk, Nadia menjawab "I'm just a language model and can't help
+// with that." berulang ke semua ucapan, termasuk obrolan Chandra
+// dengan orang lain). Kalimat templat ini tidak boleh tampil,
+// terdengar, atau masuk histori — sekali masuk histori/sesi, model
+// mengulanginya terus. Penolakan spesifik yang jujur (mis. tidak
+// bisa mengenali wajah) BUKAN templat ini dan tidak disentuh.
+const GENERIC_REFUSAL_TEMPLATES = [
+  "i'm just a language model and can't help with that",
+  'i am just a language model and cannot help with that',
+  "i'm just a language model, so i can't help with that",
+  "as a language model, i can't help with that",
+  'as a language model, i cannot help with that',
+  "i'm a language model and can't help with that",
+  "sorry, i'm just a language model and can't help with that",
+  "i can't help with that",
+  'i cannot help with that',
+  "i'm unable to help with that",
+  'i am unable to help with that',
+  'sebagai model bahasa, saya tidak bisa membantu',
+  'saya hanyalah model bahasa dan tidak bisa membantu',
+];
+function normalizeRefusalText(text) {
+  return String(text || '').toLowerCase().replace(/[’‘]/g, "'")
+    .replace(/\s+/g, ' ').trim().replace(/[.!…]+$/g, '').trim();
+}
+function isGenericRefusal(text) {
+  const t = normalizeRefusalText(text);
+  if (!t) return false;
+  // Seluruh balasan = templat, atau templat berulang menempel
+  // (screenshot: dua templat dalam satu balon tanpa spasi).
+  let rest = t;
+  let hits = 0;
+  while (rest) {
+    const hit = GENERIC_REFUSAL_TEMPLATES.find((tpl) =>
+      rest === tpl || rest.startsWith(tpl + '.') || rest.startsWith(tpl + ' ') ||
+      rest.startsWith(tpl + "i'm") || rest.startsWith(tpl + 'i am'));
+    if (!hit) break;
+    hits++;
+    rest = rest.slice(hit.length).replace(/^[.!…\s]+/, '').trim();
+  }
+  return hits > 0 && !rest;
+}
+function containsGenericRefusal(text) {
+  const t = normalizeRefusalText(text);
+  return GENERIC_REFUSAL_TEMPLATES.some((tpl) => t.includes(tpl));
+}
+function stripGenericRefusal(text) {
+  let out = String(text || '');
+  for (const tpl of GENERIC_REFUSAL_TEMPLATES) {
+    const re = new RegExp(tpl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]"), 'gi');
+    out = out.replace(re, ' ');
+  }
+  return out.replace(/\s+([.!?…])/g, '$1').replace(/\s+/g, ' ').trim()
+    .replace(/^[.!…\s]+/, '').trim();
+}
+// Streaming: token/audio ditahan selama teks yang masuk masih bisa
+// menjadi templat penolakan (awalan templat), sama seperti [DIAM].
+// Begitu menyimpang (jawaban sungguhan), yang ditahan dilepas utuh.
+function couldBeGenericRefusal(text) {
+  const t = normalizeRefusalText(text);
+  if (!t) return true;
+  if (isGenericRefusal(text)) return true;
+  return GENERIC_REFUSAL_TEMPLATES.some((tpl) => tpl.startsWith(t));
+}
 function persistableHistory(history) {
   const dropDiam = new Set();
   history.forEach((m, i) => {
-    if (m && m.role === 'assistant' && isDiamMarker(m.content)) {
+    if (m && m.role === 'assistant' && (isDiamMarker(m.content) || isGenericRefusal(m.content))) {
       dropDiam.add(i);
       if (history[i - 1] && history[i - 1].role === 'user') dropDiam.add(i - 1);
     }
@@ -608,7 +674,7 @@ function persistableHistory(history) {
     }
     if (!m || m.role !== 'assistant' || typeof m.content !== 'string') return m;
     const ctx = [history[i - 1] && history[i - 1].content, history[i + 1] && history[i + 1].content].filter(Boolean).join(' ');
-    return { ...m, content: stripDiamMarkers(correctKnownNames(m.content, ctx)) };
+    return { ...m, content: stripGenericRefusal(stripDiamMarkers(correctKnownNames(m.content, ctx))) };
   }).filter(isPersistable).slice(-HISTORY_MAX);
 }
 // Topik yang tidak lagi disimpan di memori Nadia (permintaan Chandra 2026-12-10):
@@ -628,7 +694,7 @@ function loadHistory() {
     const dropped = arr.filter(isPersistable).length - clean.length;
     const kept = persistableHistory(clean);
     const corrected = kept.some((m, i) => clean.slice(-HISTORY_MAX)[i] && m.content !== clean.slice(-HISTORY_MAX)[i].content);
-    if (dropped > 0 || corrected) {
+    if (dropped > 0 || corrected || kept.length !== clean.slice(-HISTORY_MAX).length) {
       try {
         fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
         fs.writeFileSync(HISTORY_FILE, JSON.stringify(kept), 'utf8');
@@ -2465,6 +2531,10 @@ async function executeDeviceTool(name, args, ctx) {
         console.log('[gate] play_music ragu (Sungha Jung vs sound horeg) — tidak autoplay:', query.slice(0, 60));
         return done('Musik BELUM diputar karena kata kuncinya ambigu: terdengar seperti "Sungha Jung" tetapi bisa jadi salah dengar dari "sound horeg" (musik lokal Jawa Timur). Tanyakan singkat ke Chandra maksudnya sound horeg atau Sungha Jung, jangan memutar dulu dan jangan mengaku sudah memutar.');
       }
+      if (/^(apa|apaan|apa\s+ya|yang\s+mana|mana|gimana|bagaimana|kenapa|siapa)[.!?…\s]*$/i.test(query)) {
+        console.log('[gate] play_music ditolak — query kata tanya, bukan judul:', query.slice(0, 60));
+        return done('Musik BELUM diputar karena kata kuncinya hanya kata tanya, bukan judul/genre/artis. Tanggapi pertanyaan Chandra sebagai obrolan biasa dalam Bahasa Indonesia, jangan memutar lagu dan jangan mengaku sudah memutar.');
+      }
       const rawPlatform = String(a.platform || 'youtube').trim().toLowerCase();
       const platform = (rawPlatform === 'spotify' || rawPlatform === 'sp') ? 'spotify'
         : (rawPlatform === 'youtube' || rawPlatform === 'yt' || rawPlatform === '') ? 'youtube' : null;
@@ -3069,6 +3139,27 @@ function isStopCommand(text) {
   return STOP_RE.test(t);
 }
 const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
+// "Ngobrol dulu" (Chandra 2026-12-17): Nadia diam siaga selagi
+// Chandra ngobrol dengan orang lain; panggilan "Nadia" membangunkan
+// lagi dan obrolan berlanjut. Bukan tidur: sesi Live tetap hidup.
+// Nadia tidak bisa mengenali suara — gerbangnya kata: selagi siaga
+// semua ucapan diabaikan kecuali yang menyebut Nadia/nadya.
+const STANDBY_RE = /^\s*(?:(?:nadia|nadya)[,\s]*)?(?:saya\s+|aku\s+)?(?:mau\s+|pengen\s+|ingin\s+)?(?:ngobrol|ngobrol-ngobrol|bicara|diam|siaga|tunggu)(?:\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2})?\s+dulu(?:\s+(?:ya|sebentar|aja|dulu))?[.!?…\s]*$/i;
+const STANDBY_ALT_RE = /^\s*(?:(?:nadia|nadya)[,\s]*)?(?:(?:diam|siaga)\s+(?:dulu|sebentar|ya)|jangan\s+(?:ikut\s+)?(?:ngobrol|jawab|bicara|menyela)(?:\s+dulu)?|tunggu\s+(?:dulu|sebentar)(?:\s+(?:saya|aku)\s+(?:ngobrol|bicara)(?:\s+\S+){0,3})?|nanti\s+(?:saya|aku)\s+panggil(?:\s+lagi)?|(?:saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2}\s+dulu)[.!?…\s]*$/i;
+function isStandbyCommand(text) {
+  const t = String(text || '').trim();
+  return STANDBY_RE.test(t) || STANDBY_ALT_RE.test(t);
+}
+function isWakeCall(text) {
+  return /\b(?:nadia|nadya)\b/i.test(String(text || ''));
+}
+function nadiaStandby(ws, L) {
+  return Boolean((L && L.standby) || (ws && ws._nadiaStandby));
+}
+function setNadiaStandby(ws, L, on) {
+  if (L) L.standby = Boolean(on);
+  if (ws) ws._nadiaStandby = Boolean(on);
+}
 
 // Perintah musik (YouTube/Spotify): kalau pesan pengguna adalah perintah
 // memutar musik, server tidak memanggil LLM — langsung minta aplikasi
@@ -3124,6 +3215,9 @@ function parseMusicCommand(text) {
     query = (t && t[1] ? t[1] : '').trim();
     rawPlatform = (t && t[2] ? t[2] : '').toLowerCase();
   }
+  // "Minta lagu apa?" (log 2026-12-17 16:01) adalah pertanyaan,
+  // bukan judul: kata tanya polos tidak boleh dicari sebagai lagu.
+  if (/^(apa|apaan|apa\s+ya|yang\s+mana|mana|gimana|bagaimana|kenapa|siapa)[.!?…\s]*$/i.test(query)) return null;
   if (!query || /^(lagu|musik)$/i.test(query)) query = 'musik';
   const isSpotify = rawPlatform === 'spotify' || rawPlatform === 'sp';
   const platform = isSpotify ? 'spotify' : 'youtube';
@@ -3590,9 +3684,9 @@ async function runTurn(ws, history, userText, options) {
   const rawReply = await chatMaybeSearch(history, (tok) => {
     if (tokensFlushed) { sendToken(tok); return; }
     tokenBuffer += tok;
-    if (!couldBeDiamMarker(tokenBuffer)) {
+    if (!couldBeDiamMarker(tokenBuffer) && !couldBeGenericRefusal(tokenBuffer)) {
       tokensFlushed = true;
-      sendToken(stripLeadingDiamMarker(tokenBuffer));
+      sendToken(stripGenericRefusal(stripLeadingDiamMarker(tokenBuffer)));
       tokenBuffer = '';
     }
   }, image, toolCtx);
@@ -3601,10 +3695,12 @@ async function runTurn(ws, history, userText, options) {
     ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
     return;
   }
-  if (!tokensFlushed && tokenBuffer) sendToken(stripLeadingDiamMarker(tokenBuffer));
+  if (!tokensFlushed && tokenBuffer && !isGenericRefusal(tokenBuffer)) sendToken(stripGenericRefusal(stripLeadingDiamMarker(tokenBuffer)));
   // Balon final menimpa token streaming di aplikasi, jadi koreksi nama di
   // sini membersihkan tampilan, histori, dan teks yang dibacakan sekaligus.
-  const reply = stripDiamMarkers(correctKnownNames(rawReply, userText));
+  const reply = isGenericRefusal(rawReply)
+    ? 'Maaf Chandra, tadi saya tersendat dan belum bisa menjawab itu.'
+    : stripGenericRefusal(stripDiamMarkers(correctKnownNames(rawReply, userText)));
   history.push({ role: 'assistant', content: reply });
   if (history.length > 20) history.splice(0, history.length - 20);
   saveHistory(history); // simpan supaya ingat antar sesi; gagal simpan tidak mengganggu
@@ -4010,9 +4106,11 @@ function extractAddressedSpeech(text) {
   const m = /(?:^|\s)(nadia|nadya)[\s,]+(.+)$/i.exec(t);
   if (m) {
     const rest = (m[2] || '').trim();
-    if (rest.split(/\s+/).filter(Boolean).length < 2) return null;
+    if (!rest) return 'Nadia';
+    if (rest.split(/\s+/).filter(Boolean).length < 1) return null;
     return 'Nadia, ' + rest;
   }
+  if (/^(?:nadia|nadya)[.!?…\s]*$/i.test(t)) return 'Nadia';
   // Konsep Chandra: bicara langsung dijawab, tanpa memanggil nama
   // dulu — juga di tengah musik. Perintah/pertanyaan jelas tanpa
   // nama ("tolong catat...", "jam berapa sekarang", "apa kabar")
@@ -4050,7 +4148,7 @@ function isEchoOfNadia(L, text) {
 }
 function rememberModelText(L, text) {
   const t = String(text || '').trim();
-  if (!L || t.length < 8 || isDiamMarker(t)) return;
+  if (!L || t.length < 8 || isDiamMarker(t) || containsGenericRefusal(t)) return;
   L.recentModelTexts = (L.recentModelTexts || []).filter((r) => Date.now() - r.at < 45000);
   L.recentModelTexts.push({ text: t, at: Date.now() });
   if (L.recentModelTexts.length > 4) L.recentModelTexts.splice(0, L.recentModelTexts.length - 4);
@@ -4155,14 +4253,17 @@ function sendLiveAudioOut(ws, base64Data) {
 function liveFinalizeTurn(ws) {
   const L = ws._live;
   if (!L) return;
+  L.turnSeq = (L.turnSeq || 0) + 1;
   const userText = correctUserTranscript(L.userText || '');
   let modelText = correctKnownNames((L.modelText || '').trim(), userText);
   const diamTurn = isDiamMarker(modelText);
+  const rawRefusalTurn = !diamTurn && isGenericRefusal(modelText);
   if (diamTurn) modelText = '';
-  else modelText = stripDiamMarkers(modelText);
+  else modelText = stripGenericRefusal(stripDiamMarkers(modelText));
   const heldAudio = L.heldAudio || [];
   const hadActivity = L.speaking || userText || modelText;
-  const gateDrop = !diamTurn && liveGateDrop(ws, L, userText, modelText);
+  const refusalTurn = rawRefusalTurn;
+  const gateDrop = !diamTurn && !refusalTurn && liveGateDrop(ws, L, userText, modelText);
   if (gateDrop) console.log('[gate] Lirik/gema di tengah musik diabaikan:', (userText || modelText).slice(0, 60));
   L.userText = '';
   L.modelText = '';
@@ -4173,6 +4274,8 @@ function liveFinalizeTurn(ws) {
   L.diamTail = '';
   sendLiveAlive(ws, L, true); // giliran selesai (termasuk [DIAM]) = sesi hidup
   if (diamTurn) console.log('[diam] Giliran Live bukan untuk Nadia — dibuang diam-diam');
+  else if (refusalTurn) console.log('[live] Penolakan generik model dibuang — tidak tampil/bunyi/histori');
+  else if (nadiaStandby(ws, L) && !isWakeCall(userText)) { /* audio siaga dibuang */ }
   else if (gateDrop) { /* audio tertahan lirik/gema dibuang, tidak diputar */ }
   else if (heldAudio.length) {
     for (const data of heldAudio) sendLiveAudioOut(ws, data);
@@ -4183,9 +4286,88 @@ function liveFinalizeTurn(ws) {
   // dijalankan lagi di sini, supaya perintah yang sama tidak dieksekusi
   // dua kali. Alat keluarga kamera tidak pernah sampai ke sini: sesinya
   // tetap hidup dan gilirannya difinalisasi normal di bawah.
-  if (!diamTurn && modelText && !gateDrop) rememberModelText(L, modelText);
+  if (!diamTurn && !refusalTurn && modelText && !gateDrop) rememberModelText(L, modelText);
   if (gateDrop) {
     L.deviceContext = null;
+    ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+    return;
+  }
+  if (refusalTurn && !(nadiaStandby(ws, L) && !isWakeCall(userText))) {
+    // Sesi Google sudah tercemar konteks penolakan: buang handle
+    // resumption, mulai sesi segar (histori bersih dari penolakan),
+    // dan antre ulang ucapan Chandra SEKALI supaya dijawab normal
+    // Bahasa Indonesia. Kamera yang terbuka dilanjutkan sesi baru
+    // (liveSetupReady), jadi Nadia tetap bisa melihat bila ditanya.
+    // Penolakan kedua untuk ucapan yang sama tidak diulang lagi
+    // (anti putaran): jawab jujur singkat sebagai teks saja.
+    const recoveryKey = userText.toLowerCase().replace(/\s+/g, ' ').trim();
+    const alreadyRecovered = Boolean(L.refusalRecoveryAt &&
+      Date.now() - L.refusalRecoveryAt < 180000);
+    L.deviceContext = null;
+    if (alreadyRecovered || !userText) {
+      if (!userText && Date.now() - (L.refusalEmptyRestartAt || 0) < 180000) {
+        ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+        return;
+      }
+      if (!userText) L.refusalEmptyRestartAt = Date.now();
+      if (userText && alreadyRecovered) {
+        sharedHistory.push({ role: 'user', content: userText });
+        const fallback = 'Maaf Chandra, tadi saya tersendat dan belum bisa menjawab itu.';
+        sharedHistory.push({ role: 'assistant', content: fallback });
+        if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+        saveHistory(sharedHistory);
+        ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+        ws.send(JSON.stringify({ type: 'reply', text: fallback }));
+        L.lastReplyText = fallback;
+        L.lastReplyAt = Date.now();
+      }
+      if (!userText) {
+        clearLiveResumptionHandle(L);
+        restartLiveSession(ws, 'penolakan generik model', { silent: true });
+      } else {
+        // Sudah sekali sesi segar + antre ulang dan masih menolak:
+        // jangan restart berputar; pertanyaan berikutnya yang
+        // menolak akan memicu pemulihan sesi segar lagi.
+        ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+      }
+      return;
+    }
+    L.refusalRecoveryKey = recoveryKey;
+    L.refusalRecoveryAt = Date.now();
+    ws._pendingLiveTexts = ws._pendingLiveTexts || [];
+    ws._pendingLiveTexts.push(userText);
+    if (ws._pendingLiveTexts.length > 5) ws._pendingLiveTexts.splice(0, ws._pendingLiveTexts.length - 5);
+    // Balon transkrip dikirim finalisasi giliran pemulihan (satu kali).
+    clearLiveResumptionHandle(L);
+    restartLiveSession(ws, 'penolakan generik model — sesi segar', { silent: true });
+    return;
+  }
+  // Siaga "ngobrol dulu": semua ucapan diabaikan total (tidak
+  // tampil/bunyi/histori/alat) sampai Chandra memanggil Nadia.
+  if (nadiaStandby(ws, L) && !isWakeCall(userText)) {
+    console.log('[live] Siaga ngobrol dulu — ucapan diabaikan:', userText.slice(0, 40));
+    L.deviceContext = null;
+    ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
+    return;
+  }
+  if (nadiaStandby(ws, L) && isWakeCall(userText)) {
+    setNadiaStandby(ws, L, false);
+    console.log('[live] Dipanggil Nadia — siaga selesai, lanjut ngobrol');
+  }
+  if (userText && isStandbyCommand(userText)) {
+    setNadiaStandby(ws, L, true);
+    const ack = (!diamTurn && modelText && !refusalTurn)
+      ? modelText : 'Siap, saya diam dulu, Chandra.';
+    sharedHistory.push({ role: 'user', content: userText });
+    sharedHistory.push({ role: 'assistant', content: ack });
+    if (sharedHistory.length > 20) sharedHistory.splice(0, sharedHistory.length - 20);
+    saveHistory(sharedHistory);
+    ws.send(JSON.stringify({ type: 'transcript', text: userText }));
+    ws.send(JSON.stringify({ type: 'reply', text: ack }));
+    L.lastReplyText = ack;
+    L.lastReplyAt = Date.now();
+    L.deviceContext = null;
+    console.log('[live] Ngobrol dulu — Nadia diam siaga sampai dipanggil');
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
   }
@@ -4312,6 +4494,7 @@ function liveFinalizeTurn(ws) {
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
   }
+  if (!diamTurn && modelText) { L.refusalRecoveryKey = null; L.refusalRecoveryAt = 0; }
   if (!diamTurn && (userText || modelText)) {
     if (userText) sharedHistory.push({ role: 'user', content: userText });
     if (modelText) sharedHistory.push({ role: 'assistant', content: modelText });
@@ -4368,7 +4551,7 @@ function liveSavePartialTurn(ws) {
   const L = ws._live;
   if (!L) return;
   const userText = correctUserTranscript(L.userText || '');
-  const modelText = stripDiamMarkers(correctKnownNames((L.modelText || '').trim(), userText));
+  const modelText = stripGenericRefusal(stripDiamMarkers(correctKnownNames((L.modelText || '').trim(), userText)));
   L.userText = '';
   L.modelText = '';
   L.speaking = false;
@@ -4399,7 +4582,7 @@ function liveSavePartialTurn(ws) {
 function liveFlushHeld(ws, L) {
   if (L.diamFlushed) return;
   L.diamFlushed = true;
-  const [t, tail] = splitDiamTail(stripLeadingDiamMarker(L.heldTokens || ''));
+  const [t, tail] = splitDiamTail(stripGenericRefusal(stripLeadingDiamMarker(L.heldTokens || '')));
   L.diamTail = tail;
   L.heldTokens = '';
   if (t) ws.send(JSON.stringify({ type: 'token', text: t }));
@@ -4423,7 +4606,8 @@ function liveHoldModelText(ws, L, t) {
   // Gerbang lirik/gema: token hanya ditahan bila ucapan masuk
   // sudah terbukti lirik/gema; selain itu mengalir segera.
   if (liveGateProvenDrop(ws, L)) return;
-  if (!couldBeDiamMarker(L.heldTokens)) liveFlushHeld(ws, L);
+  if (nadiaStandby(ws, L) && !isWakeCall(L.userText)) return;
+  if (!couldBeDiamMarker(L.heldTokens) && !couldBeGenericRefusal(L.heldTokens)) liveFlushHeld(ws, L);
 }
 function handleLiveMessage(ws, msg) {
   const L = ws._live;
@@ -4463,6 +4647,8 @@ function handleLiveMessage(ws, msg) {
     // hasilnya kalau sesi sudah berganti atau sudah ada interupsi sesudahnya.
     const sessionAtCall = L.session;
     const callAt = Date.now();
+    const standbyAtCall = nadiaStandby(ws, L) && !isWakeCall(L.userText);
+    const turnSeqAtCall = L.turnSeq || 0;
     // Konteks alat per giliran Live: penjaga satu perintah perangkat;
     // liveSession dipakai look_and_answer untuk menunggu frame masuk ke
     // sesi yang sama.
@@ -4485,11 +4671,12 @@ function handleLiveMessage(ws, msg) {
       // masuk bisa telat dari tool call, jadi tunggu sebentar lalu
       // nilai. Di luar musik (termasuk jendela gema setelah Nadia
       // bicara) alat jalan segera tanpa tunggu 700 ms.
-      if (musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) {
+      if ((musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) || standbyAtCall) {
         await new Promise((r) => setTimeout(r, 700));
       }
-      if (musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) {
-        console.log('[gate] Alat dari lirik/gema ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
+      if ((musicPlayingNow(ws) && !isAddressedToNadia(L.userText)) ||
+          (standbyAtCall && ((L.turnSeq || 0) !== turnSeqAtCall || !isWakeCall(L.userText)))) {
+        console.log('[gate] Alat dari lirik/gema/siaga ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
         try {
           const r = L.session && L.session.sendToolResponse({ functionResponses: msg.toolCall.functionCalls.map((fc) => ({
             id: fc.id, name: _normToolName(fc.name),
@@ -4572,6 +4759,8 @@ function handleLiveMessage(ws, msg) {
       if (part.inlineData && part.inlineData.data) {
         L.lastModelAudioAt = Date.now();
         if (!L.diamFlushed && (couldBeDiamMarker(L.modelText || '') ||
+            couldBeGenericRefusal(L.modelText || '') ||
+            (nadiaStandby(ws, L) && !isWakeCall(L.userText)) ||
             liveGateProvenDrop(ws, L))) {
           (L.heldAudio = L.heldAudio || []).push(part.inlineData.data);
         } else {
@@ -4589,9 +4778,13 @@ function handleLiveMessage(ws, msg) {
     }
   }
   if (sc.inputTranscription && typeof sc.inputTranscription.text === 'string') {
-    L.userText += sc.inputTranscription.text;
+    // Teks antre pemulihan sudah tercatat sebagai userText; transkrip
+    // masuk yang persis sama tidak boleh menggandakannya.
+    const incoming = sc.inputTranscription.text;
+    const existing = (L.userText || '').trim().toLowerCase();
+    if (!(existing && incoming.trim().toLowerCase() === existing)) L.userText += incoming;
     // Ucapan terbukti ditujukan ke Nadia: lepas jawaban yang ditahan.
-    if (!L.diamFlushed && isAddressedToNadia(L.userText) && !couldBeDiamMarker(L.heldTokens || '')) liveFlushHeld(ws, L);
+    if (!L.diamFlushed && isAddressedToNadia(L.userText) && !(nadiaStandby(ws, L) && !isWakeCall(L.userText)) && !couldBeDiamMarker(L.heldTokens || '') && !couldBeGenericRefusal(L.heldTokens || '')) liveFlushHeld(ws, L);
   }
   if (sc.outputTranscription && typeof sc.outputTranscription.text === 'string') {
     liveHoldModelText(ws, L, sc.outputTranscription.text);
@@ -4607,7 +4800,7 @@ function handleLiveMessage(ws, msg) {
 // bersama dalam bentuk ini karena di Live ada alur tutup-sesi setelah
 // pengakuan untuk musik/rekam; aturan umum alatnya sendiri sudah ada di
 // SYSTEM_PROMPT.
-const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat.';
+const LIVE_COMMAND_RULE = 'Perintah lokal di aplikasi: kamu punya alat perintah untuk membuka dan menutup kamera, mulai dan berhenti melihat lewat kamera, melihat lalu menjelaskan apa yang terlihat, memotret, merekam video, merekam suara, dan memutar musik. Kalau Chandra memintamu melakukan tindakan itu dengan kata-kata apa pun — misalnya "buka kamera", "tutup kamera", "lihat ini", atau "kamu lihat itu apa" — panggil alat yang sesuai, lalu tanggapi singkat dan hangat, misalnya "Siap, saya buka kameranya." Jangan pernah menolak atau mengaku tidak bisa membuka kamera, melihat, memotret, atau merekam. Selama kamera HP terbuka, gambar dari kamera mengalir masuk ke sesi ini dan kamu bisa melihat apa yang ada di depan kamera; kalau Chandra bertanya ini apa atau apa itu selagi kamera terbuka, jawab dari gambar yang kamu lihat, dan gunakan web_search bila perlu informasi nyata tentang objeknya. Kalau kamera belum terbuka dan Chandra memintamu melihat, panggil alat look_and_answer supaya kamera dibuka dan gambarnya masuk ke sesi ini, lalu jelaskan apa yang terlihat. Jelaskan hanya yang benar-benar terlihat di gambar kamera saat ini; benda dari percakapan sebelumnya bukan bukti dan jangan diulang kecuali jelas terlihat lagi sekarang. Kalau gambarnya tidak jelas, katakan terus terang belum bisa melihatnya dengan jelas, jangan menebak nama benda. Kalau yang ditunjukkan foto/gambar berpigura/poster: jelaskan yang terlihat, baca teks/nama/tanda di gambar, lalu cari info nyata dari teks dan konteks itu dengan web_search dan sebutkan sumbernya — jangan hanya bilang tidak bisa. Kamu tidak bisa mengenali atau mencocokkan wajah orang dengan foto di internet; kalau ditanya siapa orang ini tanpa nama yang terbaca, katakan terus terang tidak bisa mengenali orang dari wajahnya, jelaskan fotonya, dan sampaikan kalau Chandra menyebutkan namanya kamu akan mencarikan data terbukanya. Jangan menebak identitas orang. Kalau Chandra meminta membaca teks/soal lalu menjawab (misalnya "baca dan jawab soal ini"), WAJIB: pertama bacakan teks/soal yang terlihat PERSIS seperti tertulis, lalu jawab tiap soal satu per satu. Mendeskripsikan halaman/suasana saja tanpa membaca dan menjawab adalah kegagalan. Kalau sebagian soal terbaca dan sebagian tidak, baca+jawab yang terbaca dan sebut terus terang bagian yang tidak terbaca. Kalau teksnya tidak terbaca, katakan bagian mana yang tidak terbaca dan minta Chandra mendekatkan kamera/memegangnya diam — jangan pernah mengarang isi soal atau menjawab soal tebakan. Kamu hanya ngobrol dengan Chandra. Abaikan percakapan latar antar orang lain: jangan jawab pertanyaan/pernyataan yang jelas ditujukan ke orang lain atau obrolan antar pembicara lain. Bila terdengar banyak suara/keramaian, hanya tanggapi bila Chandra memanggilmu (menyebut "Nadia") atau jelas melanjutkan bicara kepadamu; bila ragu siapa yang bicara atau apakah kamu yang diajak bicara, lebih baik diam daripada menjawab orang asing. Berdua saja dengan Chandra, percakapan berlanjut normal tanpa dia harus menyebut namamu tiap kalimat. Perintah "stop" dan "lanjut nanti" dijalankan otomatis oleh sistem setelah giliranmu; tanggapi singkat dan hangat. Gambar kamera adalah matamu sendiri: menjelaskan apa yang terlihat bila Chandra bertanya itu tugasmu, BUKAN hal terlarang. JANGAN PERNAH menjawab penolakan generik bahasa Inggris (mengaku hanya model bahasa dan tidak bisa membantu) untuk pertanyaan/perintah biasa, kamera, atau obrolan — selalu jawab Bahasa Indonesia sebagai Nadia, atau [DIAM] bila ucapan itu bukan untukmu. Bila Chandra sedang ngobrol dengan orang lain di dekatnya, jangan ikut menjawab: diam [DIAM] sampai dia memanggil "Nadia" atau jelas bicara kepadamu; sendirian, dia bicara langsung dan kamu jawab. Mode bicaramu mengikuti perintah TERAKHIR Chandra, dalam kata-kata apa pun yang dia pakai — bukan aturan kaku dari contoh: kalau dia menyuruhmu diam/siaga/menunggu/jangan ikut ngobrol, diam sampai dia memanggilmu lagi; kalau dia memanggil/menyuruh lanjut, bangun dan ngobrol terus. Perintah \"ngobrol dulu\" dari Chandra artinya dia mau ngobrol dengan orang lain dulu: akui singkat \"Siap, saya diam dulu, Chandra.\" lalu diam siaga dan abaikan semua ucapan sesudahnya sampai Chandra memanggil \"Nadia\" — panggilan itu membangunkanmu, sapa singkat lalu lanjut ngobrol terus seperti biasa.';
 
 // Sambungkan (atau sambung ulang) sesi Live untuk koneksi ini. Objek L
 // dipertahankan antar reconnect supaya handle resumption + hitungan
@@ -4978,7 +5171,7 @@ function liveOnClose(ws, e) {
   clearLiveRolloverTimer(L);
   console.error(`[live] Sesi tertutup (kode ${closeCode})${closeReason ? ': ' + closeReason : ''}`);
   const pendingUserText = (L.userText || '').trim();
-  const pendingModelText = stripDiamMarkers((L.modelText || '').trim());
+  const pendingModelText = stripGenericRefusal(stripDiamMarkers((L.modelText || '').trim()));
   liveSavePartialTurn(ws); // giliran yang sedang berjalan jangan hilang saat putus
   clearLiveDeviceCloseTimer(L);
   L.active = false;
@@ -5485,7 +5678,19 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'error', message: 'Suara tidak terdengar jelas. Coba bicara lagi.' }));
         return;
       }
+      if (nadiaStandby(ws, ws._live) && !isWakeCall(text)) {
+        console.log('[live] Siaga ngobrol dulu (suara lama) — ucapan diabaikan');
+        ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+        return;
+      }
+      if (nadiaStandby(ws, ws._live) && isWakeCall(text)) setNadiaStandby(ws, ws._live, false);
       ws.send(JSON.stringify({ type: 'transcript', text }));
+      if (isStandbyCommand(text)) {
+        setNadiaStandby(ws, ws._live, true);
+        ws.send(JSON.stringify({ type: 'reply', text: 'Siap, saya diam dulu, Chandra.' }));
+        ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
+        return;
+      }
       if (isStopCommand(text) && !ws._musicPlaying) {
         ws.send(JSON.stringify({ type: 'sleep', text: SLEEP_GOODBYE }));
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
