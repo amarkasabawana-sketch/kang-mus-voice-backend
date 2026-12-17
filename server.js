@@ -5581,6 +5581,11 @@ wss.on('connection', (ws, req) => {
             ws._musicPendingAt = 0;
           } else if (!msg.playing) {
             ws._musicAudible = false;
+          } else if (msg.playing && !ws._musicPendingAt) {
+            // Klaim main tanpa perintah putar dari server (pemutar
+            // lama di aplikasi): mulai jam kedaluwarsa supaya klaim
+            // basi tidak hidup selamanya (log 2026-12-17 19:09).
+            ws._musicPendingAt = Date.now();
           } else if (ws._musicPendingAt && Date.now() - ws._musicPendingAt > 15000) {
             console.log('[musik] Musik diperintah tapi belum terdengar — klaim main digugurkan');
             ws._musicPlaying = false;
