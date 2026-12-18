@@ -3250,51 +3250,9 @@ const SLEEP_GOODBYE = 'Oke, nanti kabarin aja ya.';
 // semua ucapan diabaikan kecuali yang menyebut "Nusa".
 const STANDBY_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:saya\s+|aku\s+)?(?:mau\s+|pengen\s+|ingin\s+)?(?:ngobrol|ngobrol-ngobrol|bicara|diam|siaga|tunggu)(?:\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2})?\s+dulu(?:\s+(?:ya|sebentar|aja|dulu))?[.!?…\s]*$/i;
 const STANDBY_ALT_RE = /^\s*(?:(?:nusa)[,\s]*)?(?:(?:diam|siaga)\s+(?:dulu|sebentar|ya)|jangan\s+(?:ikut\s+)?(?:ngobrol|jawab|bicara|menyela)(?:\s+dulu)?|tunggu\s+(?:dulu|sebentar)(?:\s+(?:saya|aku)\s+(?:ngobrol|bicara)(?:\s+\S+){0,3})?|nanti\s+(?:saya|aku)\s+panggil(?:\s+lagi)?|(?:saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)\s+(?:sama|dengan)\s+\S+(?:\s+\S+){0,2}\s+dulu)[.!?…\s]*$/i;
-// Perintah siaga diam (log 2026-12-18 08:03-08:07: "Sekarang kamu
-// diam dulu." / "Diam dulu, matikan musik." / "Kita ngobrol dulu,
-// matikan musiknya." dibuang gate lirik selagi musik main — pola
-// lama terlalu sempit dan gate jalan sebelum cek siaga). Parser ini
-// menerima kata bebas setara + klausa musik di belakangnya, tapi
-// pertanyaan/keluhan ("kenapa tidak diam?") BUKAN perintah, dan
-// lirik biasa tanpa kata diam/ngobrol-dulu tetap bukan perintah.
-// Mengembalikan {stopMusic, nextMusic} atau null.
-function parseStandbyCommand(text) {
-  const raw = String(text || '').trim();
-  if (!raw) return null;
-  if (/\?/.test(raw)) return null; // pertanyaan bukan perintah
-  const t = raw.toLowerCase().replace(/[!…]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\.+$/, '');
-  if (/\b(kenapa|kok|mengapa)\b/.test(t)) return null;
-  if (/\b(tidak|nggak|ngga|gak|belum|jangan)\s+(diam|siaga)\b/.test(t) && !/jangan\s+(ikut\s+)?(ngobrol|jawab|bicara|menyela)/.test(t)) return null;
-  const stopMusic = /\b(matikan|hentikan|berhentiin|stop|berhenti)\s+(musik|lagu|video)(nya)?\b/.test(t);
-  const nextMusic = /\b(ganti|gantikan)\s+(lagu|musik)(\s+lain)?\b|\blagu\s+lain\b/.test(t);
-  // Buang klausa musik di belakang supaya inti perintah dinilai bersih.
-  const core = t
-    .replace(/[,;]?\s*\b(matikan|hentikan|berhentiin|stop|berhenti)\s+(musik|lagu|video)(nya)?\b/g, '')
-    .replace(/[,;]?\s*\b(ganti|gantikan)\s+(lagu|musik)(\s+lain)?\b/g, '')
-    .replace(/[,;]+\s*$/g, '').trim();
-  const hit = STANDBY_RE.test(core) || STANDBY_ALT_RE.test(core) ||
-    /^(?:nusa[,\s]*)?(?:tolong\s+|coba\s+)?(?:sekarang\s+)?(?:kamu\s+)?(?:diam|siaga)(?:\s+(?:dulu|sebentar|ya|dong|aja))*$/.test(core) ||
-    /^(?:nusa[,\s]*)?(?:tolong\s+)?(?:berhenti\s+(?:bicara|ngomong|jawab)|jangan\s+(?:bicara|ngomong|jawab|ikut\s+ngobrol|menyela))(?:\s+(?:dulu|sebentar|ya|dong))*$/.test(core) ||
-    /^(?:nusa[,\s]*)?(?:kita|saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)\s+dulu(?:\s+(?:sama|dengan)\s+.+)?$/.test(core) ||
-    /^(?:nusa[,\s]*)?(?:saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)\s+(?:sama|dengan)\s+.+\s+dulu$/.test(core) ||
-    /^(?:nusa[,\s]*)?(?:ngobrol|bicara)\s+dulu(?:\s+(?:sama|dengan)\s+.+)?$/.test(core) ||
-    /^(?:nusa[,\s]*)?(?:diam|siaga)\s+dulu[,\s]+(?:saya|aku)\s+(?:mau\s+)?(?:ngobrol|bicara)(?:\s+.+)?$/.test(core);
-  if (!hit) return null;
-  return { stopMusic, nextMusic: nextMusic && !stopMusic };
-}
 function isStandbyCommand(text) {
-  return Boolean(parseStandbyCommand(text));
-}
-// Jalankan klausa musik perintah siaga SEKALI (matikan/ganti lagu),
-// langsung ke aplikasi; anti-churn alat model tidak menghalangi
-// perintah jelas Chandra ini.
-function applyStandbyMusicClause(ws, cmd) {
-  if (!cmd || (!cmd.stopMusic && !cmd.nextMusic)) return false;
-  const action = cmd.stopMusic ? 'stop' : 'next';
-  try { ws.send(JSON.stringify({ type: 'music_control', action })); } catch (_) {}
-  if (action === 'stop') { ws._musicPlaying = false; ws._musicPlayingUntil = 0; ws._musicQueue = false; ws._musicAudible = false; ws._musicPendingAt = 0; markMediaStopped(ws); }
-  console.log('[siaga] Klausa musik perintah diam:', action);
-  return true;
+  const t = String(text || '').trim();
+  return STANDBY_RE.test(t) || STANDBY_ALT_RE.test(t);
 }
 function isWakeCall(text) {
   return /\b(?:nusa)\b/i.test(String(text || ''));
@@ -4599,7 +4557,6 @@ function isAddressedToNusa(text, ws) {
   if (parseVolumeCommand(t, ws ? { musicPlaying: Boolean(ws._musicPlaying || (ws._musicPlayingUntil && Date.now() < ws._musicPlayingUntil)), recentVolume: Boolean(ws._lastVolumeCmdAt && Date.now() - ws._lastVolumeCmdAt < 120000) } : null) || parseMusicCommand(t)) return true;
   if (MUSIC_CONTROL_RE.test(t)) return true;
   if (isStopCommand(t)) return true;
-  if (parseStandbyCommand(t)) return true; // perintah diam bukan lirik
   return CLEAR_INTENT_RE.test(t);
 }
 function liveGateActive(ws, L) {
@@ -4740,12 +4697,6 @@ function liveFinalizeTurn(ws) {
   if (gateDrop && L.turnSuspect) console.log('[echo-quarantine] giliran gema dibuang total (tidak bunyi/tampil/histori/alat):', (userText || modelText).slice(0, 60));
   else if (gateDrop) console.log('[gate] Lirik/gema di tengah musik diabaikan:', (userText || modelText).slice(0, 60));
   const wasSuspect = Boolean(L.turnSuspect);
-  const suspectVerdict = wasSuspect ? liveSuspectVerdict(ws, L) : 'clean';
-  const standbyCmd = userText ? parseStandbyCommand(userText) : null;
-  // Perintah diam jelas Chandra tidak boleh dibuang gate lirik/gema
-  // (log 2026-12-18); gema TERBUKTI suara Nusa tetap dibuang total.
-  const standbyCommandTurn = Boolean(standbyCmd && suspectVerdict !== 'echo' &&
-    !isEchoOfNusa(L, userText, { suspect: wasSuspect }));
   clearLiveSuspectTurn(L);
   L.userText = '';
   L.modelText = '';
@@ -4779,7 +4730,7 @@ function liveFinalizeTurn(ws) {
     !isMotionQuestionOrComplaint(userText) &&
     (MOTION_START_RE.test(userText) || MOTION_STOP_RE.test(userText) ||
      (isPlainStopCommand(userText) && ws._motionDetect)));
-  if (gateDrop && !motionCommandTurn && !standbyCommandTurn) {
+  if (gateDrop && !motionCommandTurn) {
     L.deviceContext = null;
     ws.send(JSON.stringify({ type: 'state', state: 'LISTENING' }));
     return;
@@ -4847,11 +4798,8 @@ function liveFinalizeTurn(ws) {
     ws.send(JSON.stringify({ type: 'wake' }));
     console.log('[live] Dipanggil Nusa — siaga selesai, lanjut ngobrol');
   }
-  if (userText && standbyCmd && standbyCommandTurn) {
+  if (userText && isStandbyCommand(userText)) {
     setNusaStandby(ws, L, true);
-    L.pendingDeviceClose = false;
-    clearLiveDeviceCloseTimer(L);
-    if (!(L.deviceContext && L.deviceContext.deviceUsed)) applyStandbyMusicClause(ws, standbyCmd);
     const ack = (!diamTurn && modelText && !refusalTurn)
       ? modelText : 'Siap, saya diam dulu, Chandra.';
     sharedHistory.push({ role: 'user', content: userText });
@@ -5244,7 +5192,6 @@ function handleLiveMessage(ws, msg) {
     const sessionAtCall = L.session;
     const callAt = Date.now();
     const standbyAtCall = nusaStandby(ws, L) && !isWakeCall(L.userText);
-    const standbyCmdAtCall = Boolean(parseStandbyCommand(L.userText || ''));
     // Alat dari giliran tersangka gema (di luar musik pun) wajib
     // karantina: web_search jalan sendiri 2026-12-17 20:02.
     if (liveEchoWindowNow(L) && !isWakeCall(L.userText)) markLiveSuspectTurn(ws, L, 'alat di jendela gema');
@@ -5271,7 +5218,7 @@ function handleLiveMessage(ws, msg) {
       // masuk bisa telat dari tool call, jadi tunggu sebentar lalu
       // nilai. Di luar musik (termasuk jendela gema setelah Nusa
       // bicara) alat jalan segera tanpa tunggu 700 ms.
-      if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall || standbyCmdAtCall || liveQuarantineHold(ws, L)) {
+      if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) || standbyAtCall || liveQuarantineHold(ws, L)) {
         // Tunggu transkrip dinilai (maks ~1,5 dtk untuk tersangka).
         const waitUntil = Date.now() + (L.turnSuspect ? 1500 : 700);
         while (Date.now() < waitUntil && liveQuarantineHold(ws, L)) {
@@ -5280,7 +5227,6 @@ function handleLiveMessage(ws, msg) {
         if (!L.turnSuspect) await new Promise((r) => setTimeout(r, 700));
       }
       if ((musicLyricGateNow(ws) && !isAddressedToNusa(L.userText)) ||
-          standbyCmdAtCall ||
           liveQuarantineHold(ws, L) ||
           (standbyAtCall && ((L.turnSeq || 0) !== turnSeqAtCall || !isWakeCall(L.userText)))) {
         console.log('[echo-quarantine] Alat dari lirik/gema/siaga ditolak:', msg.toolCall.functionCalls.map((c) => c.name).join(','));
@@ -6363,17 +6309,6 @@ wss.on('connection', (ws, req) => {
             console.log('[tidur] Perintah berhenti:', text.slice(0, 40));
             return;
           }
-          const standbyTextCmd = parseStandbyCommand(text);
-          if (standbyTextCmd && !(nusaStandby(ws, ws._live) && !isWakeCall(text))) {
-            setNusaStandby(ws, ws._live, true);
-            applyStandbyMusicClause(ws, standbyTextCmd);
-            ws.send(JSON.stringify({ type: 'transcript', text }));
-            ws.send(JSON.stringify({ type: 'reply', text: 'Siap, saya diam dulu, Chandra.' }));
-            if (ws._liveWanted) ws.send(JSON.stringify({ type: 'sleep', keepLive: true }));
-            ws.send(JSON.stringify({ type: 'state', state: ws._liveWanted ? 'LISTENING' : 'IDLE' }));
-            console.log('[live] Perintah diam (teks) — siaga sampai dipanggil Nusa:', text.slice(0, 40));
-            return;
-          }
           if (handlePendingConfirmation(ws, text)) return;
           // Mode Live permanen: selagi saklar Live nyala, teks tidak
           // pernah dijawab jalur lama (TTS Puck/Edge — suara berubah).
@@ -6444,7 +6379,6 @@ wss.on('connection', (ws, req) => {
       ws.send(JSON.stringify({ type: 'transcript', text }));
       if (isStandbyCommand(text)) {
         setNusaStandby(ws, ws._live, true);
-        applyStandbyMusicClause(ws, parseStandbyCommand(text));
         ws.send(JSON.stringify({ type: 'reply', text: 'Siap, saya diam dulu, Chandra.' }));
         ws.send(JSON.stringify({ type: 'state', state: 'IDLE' }));
         return;
