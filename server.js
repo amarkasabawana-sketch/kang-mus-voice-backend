@@ -4393,8 +4393,27 @@ function extractEmbeddedLiveCommand(text) {
 // Nusa sampai akhir. Dipakai untuk meminta model menjawab ulang
 // bila giliran itu ditelan [DIAM] — perintah/pertanyaan UMUM apa pun
 // (kamera, catatan, jadwal, obrolan), bukan hanya musik/volume.
+// Potongan gema suara Nusa sendiri (log 2026-12-19 14:32-14:40):
+// Nusa menyapa Chandra di akhir kalimatnya ("Lanjut ke lagu
+// berikutnya, Chandra.", "Musik dilanjutkan kembali, Chandra.",
+// "Please untuk Chandra.") — Chandra tidak menyapa dirinya sendiri,
+// jadi frasa berakhiran sapaan Chandra / pengakuan orang pertama
+// adalah gema, bukan perintah, walau mengandung kata lagu/musik.
+function isOwnVoiceEchoFragment(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!t) return false;
+  if (/\bnusa\b/.test(t)) return false; // Chandra memanggil Nusa
+  if (/^(saya|aku) (siap|putarkan|putar|lanjutkan|tunggu|dengarkan|mendengarkan)\b/.test(t)) return true;
+  if (/\buntuk chandra[.!?…\s]*$/.test(t)) return true;
+  if (/,\s*chandra[.!?…\s]*$/.test(t) &&
+      !/^(tolong|coba|nusa)\b/.test(t) &&
+      !/\?$/.test(t)) return true;
+  if (/^(musik|lagu)(nya)? (dilanjutkan|diputar|dimainkan|berlanjut) (kembali|lagi)\b/.test(t)) return true;
+  return false;
+}
 function extractAddressedSpeech(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (isOwnVoiceEchoFragment(t)) return null;
   const m = /(?:^|\s)(nusa)[\s,]+(.+)$/i.exec(t);
   if (m) {
     const rest = (m[2] || '').trim();
@@ -4497,8 +4516,13 @@ function liveSuspectVerdict(ws, L) {
   const text = String(L.suspectUserText || L.userText || '').trim();
   if (!text) return 'wait';
   if (isEchoOfNusa(L, text, { suspect: true })) return 'echo';
+  if (isOwnVoiceEchoFragment(text)) return 'echo';
   if (isWakeCall(text)) return 'clean';
   if (isAddressedToNusa(text, ws)) return 'clean';
+  // Di tengah musik, potongan >=3 kata TIDAK otomatis bersih:
+  // lirik/gema panjang dulu lolos di sini lalu bunyi seperti
+  // mengeja (log 2026-12-19). Hanya ucapan ditujukan yang bersih.
+  if (musicLyricGateNow(ws)) return 'wait';
   if (speechWords(text).length >= 3) return 'clean'; // obrolan biasa, bukan gema
   // Ucapan pendek biasa Chandra ("gimana kabarnya", "tes lagi")
   // yang katanya bukan kata Nusa sendiri = bersih, bukan ambigu.
@@ -4531,6 +4555,10 @@ function armLiveSuspectTimer(ws, L) {
     L.suspectTimer = null;
     if (ws._live !== L || L.diamFlushed) return;
     const verdict = liveSuspectVerdict(ws, L);
+    if (musicLyricGateNow(ws) && !isAddressedToNusa(L.userText, ws)) {
+      console.log('[echo-quarantine] timer tidak melepas jawaban di tengah musik tanpa ucapan ditujukan');
+      return;
+    }
     if (verdict === 'echo') {
       console.log('[echo-quarantine] terbukti gema — tidak dilepas, dibuang di akhir giliran');
       return;
@@ -4551,6 +4579,7 @@ const CLEAR_INTENT_RE = /^(tolong|coba|apa|siapa|kapan|di ?mana|bagaimana|kenapa
 function isAddressedToNusa(text, ws) {
   const t = String(text || '').trim();
   if (!t) return false;
+  if (isOwnVoiceEchoFragment(t)) return false;
   if (/\b(nusa)\b/i.test(t)) return true;
   if (/^(halo|hai|hei|assalamualaikum|tunggu|sebentar|stop|berhenti)\b/i.test(t)) return true; // sapaan / selaan Chandra
   if (extractEmbeddedLiveCommand(t)) return true;
@@ -4607,6 +4636,13 @@ function musicLyricGateNow(ws) {
 function liveGateProvenDrop(ws, L) {
   if (L.turnSuspect && liveSuspectVerdict(ws, L) === 'echo') return true;
   const userText = (L.userText || '').trim();
+  // Musik benar-benar terdengar: tahan jawaban model sampai
+  // transkrip membuktikan ucapan ditujukan ke Nusa. Dulu audio
+  // mengalir sebelum transkrip tiba, jadi jawaban untuk lirik/
+  // gema bunyi sepotong-sepotong seperti mengeja. Perintah jelas
+  // Chandra tetap dilepas begitu transkripnya masuk.
+  if (musicLyricGateNow(ws) && !(L.systemTurnUntil && Date.now() < L.systemTurnUntil) &&
+      !isAddressedToNusa(userText, ws)) return true;
   if (!userText) return false; // belum ada bukti apa-apa: alirkan
   if (isEchoOfNusa(L, userText)) return true;
   if (musicLyricGateNow(ws) && !isAddressedToNusa(userText, ws)) return true;
